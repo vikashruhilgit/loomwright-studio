@@ -65,7 +65,7 @@ export function UsageWindowSection({ api, offline, active }: { readonly api: Stu
           <span className="settings-ttext">
             <b>Recent use means the last</b>
             <span className="settings-cap">
-              {`Decides who reads as In use, Idle or Stale. It changes only what is shown.${saved === null && window?.set_by === "default" ? " Studio's proposal until you change it." : ""}`}
+              {`Decides who reads as In use, Idle or Stale. It changes only what is shown.${saved === null && window?.set_by === "default" ? ` ${window.days} is a suggestion.` : ""}`}
             </span>
             {problem === null ? null : (
               <FailureLine report={problem.report}>

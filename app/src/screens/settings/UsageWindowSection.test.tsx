@@ -21,7 +21,7 @@ it("saves whole days once, and says a proposal is one until then", async () => {
   render(<UsageWindowSection api={fake.bridge} offline={false} active />);
   const field = await screen.findByTestId<HTMLInputElement>("settings-usage-days");
   expect(field.value).toBe("14");
-  expect(screen.getByTestId("settings-usage-window").textContent).toContain("Studio's proposal until you change it.");
+  expect(screen.getByTestId("settings-usage-window").textContent).toContain("14 is a suggestion.");
   for (const bad of ["0", "3651", "abc", ""]) {
     fireEvent.change(field, { target: { value: bad } });
     fireEvent.blur(field);
@@ -34,7 +34,7 @@ it("saves whole days once, and says a proposal is one until then", async () => {
   await waitFor(() => expect(field.disabled).toBe(false));
   expect(puts).toEqual([{ days: 30 }]);
   expect(field.value).toBe("30");
-  expect(screen.getByTestId("settings-usage-window").textContent).not.toContain("proposal");
+  expect(screen.getByTestId("settings-usage-window").textContent).not.toContain("suggestion");
 });
 
 it("a refused change says so, and the tooltip names the setting, never a command", async () => {

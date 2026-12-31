@@ -734,7 +734,7 @@ export function MemoryScreen({ api, registry = commandRegistry }: MemoryScreenPr
         <Dialog
           kind="confirm"
           title="Replace the newer file?"
-          description={<>memory/{printable(restoredPath(restoreAsk.copy) ?? "")} exists again. Restoring puts the older text in its place. The kernel keeps a copy of the newer one first.</>}
+          description={<>memory/{printable(restoredPath(restoreAsk.copy) ?? "")} exists again. Restoring puts the older text in its place. Studio keeps a copy of the newer one first.</>}
           action={{
             label: "Replace",
             onAction: () => {
@@ -756,7 +756,7 @@ export function MemoryScreen({ api, registry = commandRegistry }: MemoryScreenPr
           title="Delete this skill?"
           description={
             <>
-              memory/{printable(deleteAsk.path)} is deleted. The kernel keeps a copy beside it first, so it can be restored. Nothing is deleted if the file changed since you opened it.
+              memory/{printable(deleteAsk.path)} is deleted. Studio keeps a copy beside it first, so it can be restored. Nothing is deleted if the file changed since you opened it.
             </>
           }
           action={{

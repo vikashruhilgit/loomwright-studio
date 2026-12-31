@@ -370,7 +370,7 @@ export function countText(count: number): string {
 /** What the file view says under the contents, by file (the mockup's three notes). */
 export function helpText(path: string): string {
   const back = restoredPath(path);
-  if (back !== undefined) return `A copy the kernel kept of ${printable(fileName(back))} before it was deleted or replaced. Restore puts it back under that name; this copy stays.`;
+  if (back !== undefined) return `A copy Studio kept of ${printable(fileName(back))} before it was deleted or replaced. Restore puts it back under that name; this copy stays.`;
   if (isSkillPath(path)) return "A skill: a method the agent saved with your approval. It never grants a tool or a permission. Delete keeps a copy beside it, so a wrong delete can be undone.";
   const name = fileName(path);
   if (name === "lessons.md") return "Agents write lessons during sessions. If one writes while you edit, your save is refused and you see both versions.";

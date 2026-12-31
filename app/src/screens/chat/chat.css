@@ -81,7 +81,11 @@
   flex-direction: column;
   align-items: flex-start;
   gap: var(--space-1);
-  padding-left: var(--space-6);
+  padding-left: var(--space-8);
+}
+/* A button with no frame: its word, not its box, stands on the line's edge. */
+.chat-own .btn[data-variant="ghost"] {
+  margin-left: -11px;
 }
 .chat-detail {
   font-family: var(--type-mono-family);

@@ -15,9 +15,12 @@ export function MarkDone({ api, workspace, file, title, prs, onMarked }: { reado
   const [picked, setPicked] = useState<number | null>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const pr = picked !== null && prs.includes(picked) ? picked : prs[0];
-  if (pr === undefined) return null;
+  const [unpicked, setUnpicked] = useState(false);
+  if (prs.length === 0) return null;
+  // With several, none is chosen beforehand: which one built it is the owner's word.
+  const pr = prs.length === 1 ? prs[0] : prs.find((n) => n === picked);
   const mark = async (): Promise<void> => {
+    if (pr === undefined) return setUnpicked(true);
     setAsking(false);
     setBusy(true);
     setFailure(null);
@@ -30,7 +33,10 @@ export function MarkDone({ api, workspace, file, title, prs, onMarked }: { reado
   };
   return (
     <>
-      <button type="button" className="loomwright-link" disabled={busy} aria-label={`Mark ${title} done`} onClick={() => setAsking(true)} data-testid="lw-req-mark-done">
+      <button type="button" className="loomwright-link" disabled={busy} aria-label={`Mark ${title} done`} onClick={() => {
+        setUnpicked(false);
+        setAsking(true);
+      }} data-testid="lw-req-mark-done">
         {busy ? "Marking it done…" : problem === null ? "Mark done" : "Publish again"}
       </button>
       {problem === null ? null : (
@@ -43,7 +49,7 @@ export function MarkDone({ api, workspace, file, title, prs, onMarked }: { reado
         <Dialog
           kind="decision"
           title="Mark this item done?"
-          description={`Loomwright notes PR ${pr} in "${title}" as what built it and publishes that. Runs then leave the item out. Studio doesn't check the code, so look at the PR first.`}
+          description={`Loomwright notes in "${title}" that ${pr === undefined ? "the PR you pick" : `PR ${pr}`} built it, and pushes that note to GitHub. Runs then leave the item out. Studio doesn't check the code, so look at the PR first.`}
           action={{ label: "Mark done", onAction: () => void mark() }}
           onCancel={() => setAsking(false)}
         >
@@ -55,6 +61,11 @@ export function MarkDone({ api, workspace, file, title, prs, onMarked }: { reado
                   <input type="radio" name="lw-req-mark-pr" checked={n === pr} onChange={() => setPicked(n)} /> {`PR ${n}`}
                 </label>
               ))}
+              {unpicked && pr === undefined ? (
+                <p className="loomwright-problem" role="alert">
+                  Pick the PR first.
+                </p>
+              ) : null}
             </fieldset>
           )}
         </Dialog>

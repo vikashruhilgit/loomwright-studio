@@ -15,6 +15,7 @@ import { ITEMS_PAGE } from "./RequirementItems";
 import { EarlierReading, LastReadsProvider } from "./last-reads";
 import { writeDraft } from "../../shell/navigation";
 import { findingDraft } from "./DoingAsk";
+import { MarkDone } from "./MarkDone";
 import { RequirementsTab, planWords, threadState, waitingSessions } from "./RequirementsTab";
 import { turnEndWords } from "./RequirementThread";
 import { threadApprovals } from "./waiting-cards";
@@ -429,6 +430,25 @@ describe("the groups", () => {
     fireEvent.click(screen.getByTestId("lw-req-mark-done"));
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Mark done" }));
     expect((await screen.findByTestId("lw-req-mark-done-failure")).textContent).toContain("a run is working in this project");
+  });
+
+  it("Mark done with several PRs has none chosen, and sends nothing until the owner picks one (D322)", async () => {
+    const fake = fakeBridge();
+    const sent: unknown[] = [];
+    fake.route("POST /loomwright/workspaces/:id/requirements/mark-done", (req) => {
+      sent.push(req.body);
+      return ok({ path: "a/41.md", problem: null });
+    });
+    render(<MarkDone api={fake.bridge} workspace={3} file={file("a/41.md")} title="Fix it" prs={[1258, 1260]} onMarked={() => undefined} />);
+    fireEvent.click(screen.getByTestId("lw-req-mark-done"));
+    const asked = screen.getByRole("dialog");
+    expect(within(asked).getAllByRole<HTMLInputElement>("radio").map((r) => r.checked)).toEqual([false, false]);
+    fireEvent.click(within(asked).getByRole("button", { name: "Mark done" }));
+    expect(within(asked).getByRole("alert").textContent).toBe("Pick the PR first.");
+    expect(sent).toEqual([]);
+    fireEvent.click(within(asked).getByRole("radio", { name: "PR 1260" }));
+    fireEvent.click(within(asked).getByRole("button", { name: "Mark done" }));
+    await waitFor(() => expect(sent).toEqual([{ path: "a/41.md", pr: 1260 }]));
   });
 
   it("lists a finished item as done though the board is older, and an abandoned one beside it", async () => {
