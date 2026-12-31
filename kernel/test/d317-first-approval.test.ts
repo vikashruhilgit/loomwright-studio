@@ -3,16 +3,16 @@
 // Everything lives in a throwaway home; no real setup is read and no real approved list is written.
 import { recordSetupApproval } from "../src/approvals/setup-state.js";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { eventForSession } from "../src/approvals/setup-state.js";
 import { isSetupReviewAsk, setupReviewPart } from "../src/console/setup-review.js";
 import type { ContributedRouteRequest, ContributedRouteResponse, RouteCaller } from "../src/features/contribution.js";
-import { approvePlaces, approvedSetupView, openPlace } from "../src/loomwright/setup-first.js";
+import { approvePlaces, approvedSetupView, openPlace, turnOffSetup } from "../src/loomwright/setup-first.js";
 import type { ApprovedSetupView } from "../src/loomwright/setup-first.js";
-import { APPROVED_SETUP_FILE, MACHINE_REVIEW_DIR, registerSetupReviews, setupReviewsOf } from "../src/loomwright/setup-review.js";
+import { APPROVED_SETUP_FILE, MACHINE_REVIEW_DIR, listsTurnOff, registerSetupReviews, setupReviewsOf } from "../src/loomwright/setup-review.js";
 import type { ReviewRunner } from "../src/loomwright/setup-review.js";
 import { Store } from "../src/store/store.js";
 
@@ -32,6 +32,9 @@ let calls: string[];
 let before: (call: string) => void;
 let refuse: Record<string, string>;
 let cannot: Set<string>;
+/** How the stand-in answers `revoke`: `revoked`, `no answer`, or why it refuses. */
+let revoke: string;
+let offers: boolean;
 let unregister: () => void;
 
 const sha = (v: unknown): string => createHash("sha256").update(JSON.stringify(v)).digest("hex");
@@ -44,6 +47,17 @@ let unlisted: Set<string>;
 /** Loomwright's `review` and `approve`, over `files` and `approved`. */
 const loomwright: ReviewRunner = async (_script, args) => {
   const verb = args[0] as string;
+  if (verb === "revoke") {
+    const call = args.join(" ");
+    before(call);
+    calls.push(call);
+    if (revoke === "revoked") {
+      approved = null;
+      rmSync(join(home, APPROVED_SETUP_FILE), { force: true });
+    }
+    if (revoke === "no answer") return { problem: "timeout" };
+    return { code: revoke === "revoked" ? 0 : 1, stdout: JSON.stringify({ schema_version: 1, status: revoke === "revoked" ? "revoked" : "refused", why: revoke === "revoked" ? null : revoke, moved_to: null, revoked_at: null, approved_at: null, projects: 2 }) };
+  }
   const path = args[args.indexOf("--project") + 1] as string;
   const place = saved.some((s) => s.path === path) ? path : "shared";
   const call = `${verb} ${place === "shared" ? place : saved.find((s) => s.path === path)?.workspace_id}`;
@@ -78,7 +92,7 @@ const loomwright: ReviewRunner = async (_script, args) => {
 };
 
 const register = (platform: NodeJS.Platform = "darwin"): (() => void) =>
-  registerSetupReviews({ store, now: () => new Date(now), installOf: () => join(tmp, "loomwright"), projects: () => saved, run: loomwright, baseEnv: { HOME: home, PATH: "/usr/bin" }, platform });
+  registerSetupReviews({ store, now: () => new Date(now), installOf: () => join(tmp, "loomwright"), projects: () => saved, run: loomwright, baseEnv: { HOME: home, PATH: "/usr/bin" }, platform, turnsOff: () => offers });
 const save = (id: number, name: string): string => {
   const path = join(tmp, name);
   mkdirSync(path, { recursive: true });
@@ -125,6 +139,8 @@ beforeEach(() => {
   calls = [];
   before = () => undefined;
   refuse = {};
+  revoke = "revoked";
+  offers = true;
   cannot = new Set();
   copies = new Set();
   unlisted = new Set();
@@ -360,16 +376,16 @@ describe("a project added later", () => {
   });
 });
 
-async function ask(method: "GET" | "POST", what: "" | "open" | "approve", body?: unknown, client: RouteCaller["client"] | undefined = "app"): Promise<ContributedRouteResponse> {
+async function ask(method: "GET" | "POST", what: "" | "open" | "approve" | "turn-off", body?: unknown, client: RouteCaller["client"] | undefined = "app"): Promise<ContributedRouteResponse> {
   const route = setupReviewPart.routes.find((r) => r.method === method && r.path === `/loomwright/approved-setup${what === "" ? "" : `/${what}`}`)!;
   return route.handler({ store, now: () => new Date(now), body, params: {}, query: {}, ...(client === undefined ? {} : { caller: { client } }) } as unknown as ContributedRouteRequest);
 }
 
 describe("only the owner in the app", () => {
   it("a session, the command line and an unnamed caller are refused everywhere, before anything runs", async () => {
-    for (const what of ["open", "approve"] as const) expect(isSetupReviewAsk("POST", `/loomwright/approved-setup/${what}`)).toBe(true);
+    for (const what of ["open", "approve", "turn-off"] as const) expect(isSetupReviewAsk("POST", `/loomwright/approved-setup/${what}`)).toBe(true);
     for (const client of ["session", "cli", "other"] as const) {
-      for (const [m, w] of [["GET", ""], ["POST", "open"], ["POST", "approve"]] as const) {
+      for (const [m, w] of [["GET", ""], ["POST", "open"], ["POST", "approve"], ["POST", "turn-off"]] as const) {
         const caller = client === "other" ? ({} as never) : client;
         expect(await ask(m, w, { workspace_id: null }, caller), `${client} ${w}`).toMatchObject({ status: 403, body: { error: "session_refused" } });
       }
@@ -400,5 +416,116 @@ describe("only the owner in the app", () => {
 
   it("this computer's own part is read in Studio's empty folder", () => {
     expect(setupReviewsOf(store)!.targets()[0]?.path).toBe(join(store.dataDir, MACHINE_REVIEW_DIR));
+  });
+});
+
+describe("turning it off again (D334)", () => {
+  const REVOKE = "revoke --confirm --owner-host studio";
+  const file = (): string => join(home, APPROVED_SETUP_FILE);
+  beforeEach(async () => {
+    await press(await look());
+    calls = [];
+    now += 60_000;
+  });
+
+  it("one press, one call without a project, and nothing is covered any more", async () => {
+    expect(view()).toMatchObject({ on: true, can_turn_off: true, turned_off_at: null });
+    expect(await ask("POST", "turn-off")).toMatchObject({ status: 200, body: { outcome: "off", why: null, file: null, view: { on: false, turning_off: false, press: null, turned_off_at: new Date(now).toISOString() } } });
+    expect(calls).toEqual([REVOKE]);
+    expect(view()).toMatchObject({ projects: [{ covered_at: null }, { covered_at: null }], approvals: [{ how: "off", version: null, places: [] }, { how: "first" }] });
+    // Once off, it asks Loomwright nothing.
+    expect(await ask("POST", "turn-off", {})).toMatchObject({ status: 200, body: { outcome: "off" } });
+    expect(calls).toEqual([REVOKE]);
+    expect(view().approvals).toHaveLength(2);
+  });
+
+  it("turning it on again shows the whole setup as new, and is a first approval", async () => {
+    await turnOffSetup(deps());
+    expect(await openPlace(deps(), null)).toMatchObject({ review: { changes: [{ name: "CLAUDE.md", change: "new" }] } });
+    expect(await press(await look())).toEqual({ null: "recorded", 1: "recorded", 2: "recorded" });
+    expect(view()).toMatchObject({ on: true, turned_off_at: null, approvals: [{ how: "first" }, { how: "off" }, { how: "first" }] });
+    expect(view().projects.every((p) => p.covered_at !== null)).toBe(true);
+  });
+
+  it("what was approved before it was turned off counts for nothing when it is turned on outside Studio", async () => {
+    await turnOffSetup(deps());
+    writeFileSync(file(), "{}");
+    expect(view()).toMatchObject({ on: true, projects: [{ covered_at: null }, { covered_at: null }] });
+  });
+
+  it.each(["busy", "approved_file_unreadable", "not_studio", "move_failed"])("a refusal leaves it on and says why: %s", async (why) => {
+    revoke = why;
+    expect(await turnOffSetup(deps())).toEqual({ ok: true, outcome: "on", why, file: why === "approved_file_unreadable" ? file() : null });
+    expect(view()).toMatchObject({ on: true, turning_off: false, approvals: [{ how: "first" }] });
+    expect(view().projects.every((p) => p.covered_at !== null)).toBe(true);
+  });
+
+  it("without an answer the approved file decides, and a word Studio doesn't know is a failure", async () => {
+    revoke = "no answer";
+    expect(await turnOffSetup(deps())).toMatchObject({ outcome: "on", why: null });
+    revoke = "something new";
+    expect(await turnOffSetup(deps())).toMatchObject({ outcome: "on", why: "failed" });
+    revoke = "no answer";
+    before = () => rmSync(file(), { force: true });
+    expect(await turnOffSetup(deps())).toMatchObject({ outcome: "off" });
+    expect(view().approvals[0]).toMatchObject({ how: "off" });
+  });
+
+  it("a link in the approved file's place is not taken for off", async () => {
+    rmSync(file());
+    symlinkSync(join(tmp, "nowhere"), file());
+    revoke = "approved_file_not_regular";
+    expect(view().on).toBe(true);
+    expect(await turnOffSetup(deps())).toMatchObject({ outcome: "on", file: file() });
+  });
+
+  it("an older Loomwright isn't asked", async () => {
+    offers = false;
+    expect(view().can_turn_off).toBe(false);
+    expect(await turnOffSetup(deps())).toMatchObject({ outcome: "on", why: "not_offered" });
+    expect(calls).toEqual([]);
+  });
+
+  it("only the exact call, for the owner's press alone, counts as offered", () => {
+    const action = { name: "config-revoke", script: "scripts/config-integrity.sh", args: REVOKE.split(" "), owner_tap_only: true as const };
+    expect(listsTurnOff([action])).toBe(true);
+    const { owner_tap_only: _flag, ...open } = action;
+    for (const a of [open, { ...action, name: "revoke" }, { ...action, script: "scripts/other.sh" }, { ...action, args: [...action.args, "--force"] }]) expect(listsTurnOff([a])).toBe(false);
+  });
+
+  it("not while an approval is being recorded, and no look or press begins meanwhile", async () => {
+    files[one] = { a: "2" };
+    const shown = await look([1]);
+    const p = approvePlaces(deps(), shown);
+    expect(await turnOffSetup(deps())).toEqual({ ok: false, error: "busy" });
+    if (p.ok) await p.done;
+    const approval = setupReviewsOf(store)!.approve({ workspace_id: 1, path: one }, "f".repeat(64));
+    expect(await turnOffSetup(deps())).toEqual({ ok: false, error: "busy" });
+    await approval;
+    const again = await look([1]);
+    const off = turnOffSetup(deps());
+    expect(view().turning_off).toBe(true);
+    expect(await turnOffSetup(deps())).toEqual({ ok: false, error: "turning_off" });
+    expect(await openPlace(deps(), null)).toEqual({ ok: false, error: "turning_off" });
+    expect(approvePlaces(deps(), again)).toEqual({ ok: false, error: "turning_off" });
+    expect(await off).toMatchObject({ outcome: "off" });
+    expect(approvePlaces(deps(), again)).toEqual({ ok: false, error: "not_shown" });
+  });
+
+  it("an approval that waited for its turn behind it turns nothing on again", async () => {
+    const off = turnOffSetup(deps());
+    const late = setupReviewsOf(store)!.approve({ workspace_id: 1, path: one }, "f".repeat(64));
+    expect(await off).toMatchObject({ outcome: "off" });
+    expect(await late).toEqual({ outcome: "refused", why: "turned_off" });
+    expect(calls).toEqual([REVOKE]);
+    expect(existsSync(file())).toBe(false);
+  });
+
+  it("takes no body, and its event tells a session nothing", async () => {
+    for (const body of [{ workspace_id: 1 }, [], "x"]) expect(await ask("POST", "turn-off", body)).toMatchObject({ status: 400 });
+    expect(calls).toEqual([]);
+    await turnOffSetup(deps());
+    const row = store.prepare<[], { kind: string; payload_json: string }>("SELECT kind, payload_json FROM events WHERE kind = 'approval_setup_off'").get()!;
+    expect(eventForSession({ kind: row.kind, payload: JSON.parse(row.payload_json) as unknown }).payload).toEqual({ approval_id: null });
   });
 });

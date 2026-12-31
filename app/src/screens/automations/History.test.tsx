@@ -111,6 +111,31 @@ describe("the list", () => {
     await waitFor(() => expect(document.activeElement).toBe(within(rows()[50]!).getByRole("link")));
   });
 
+  it("hands on the focus also when Load older is pressed the moment it appears", async () => {
+    // Pressed inside the change that draws it, before React has run that drawing's effects.
+    const act = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const before = act.IS_REACT_ACT_ENVIRONMENT;
+    let pressed = false;
+    const seen = new MutationObserver(() => {
+      const older = screen.queryByTestId<HTMLButtonElement>(IDS.loadOlder);
+      if (pressed || older === null || older.disabled || rows().length !== 50) return;
+      pressed = true;
+      older.focus();
+      older.click();
+    });
+    seen.observe(document.body, { childList: true, subtree: true, attributes: true });
+    try {
+      act.IS_REACT_ACT_ENVIRONMENT = false;
+      mount(Array.from({ length: 60 }, (_, i) => fired(100 - i)));
+      await waitFor(() => expect(rows()).toHaveLength(60));
+      expect(pressed).toBe(true);
+      await waitFor(() => expect(document.activeElement).toBe(within(rows()[50]!).getByRole("link")));
+    } finally {
+      seen.disconnect();
+      act.IS_REACT_ACT_ENVIRONMENT = before;
+    }
+  });
+
   it("folds one trigger's same misses, and opens the fold", async () => {
     mount([missed(9, "paused"), missed(8, "paused"), missed(7, "paused"), fired(6)]);
     await waitFor(() => expect(ids()).toEqual(["9", "6"]));

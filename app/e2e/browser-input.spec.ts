@@ -85,7 +85,8 @@ test("the owner's hands never reach the page, and Studio keeps the keyboard", as
     electron.focus({ steal: true });
     window?.focus();
   });
-  await expect.poll(() => launched.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]?.isFocused())).toBe(true);
+  const inFront = (): Promise<boolean | undefined> => launched.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows().find((one) => "webContents" in one)?.isFocused());
+  await expect.poll(inFront).toBe(true);
 
   type Method = "open" | "read" | "scroll" | "follow" | "state";
   const browser = <T,>(method: Method, ...args: string[]): Promise<T> =>
@@ -169,6 +170,8 @@ test("the owner's hands never reach the page, and Studio keeps the keyboard", as
     window?.focus();
   });
   await expect.poll(minimised).toBe(false);
+  // The keyboard comes back a moment after the window: a key sent before that goes to no one.
+  await expect.poll(inFront).toBe(true);
   expect(await browser("open", "http://site.test/")).toMatchObject({ ok: true });
   await expect.poll(shown).toBe(true);
   // On Linux the window takes a moment to have its place again.
@@ -183,7 +186,8 @@ test("the owner's hands never reach the page, and Studio keeps the keyboard", as
   for (let tries = 1; tries <= 5; tries += 1) {
     await input.click(await spotOf(place));
     await input.key("a");
-    await expect.poll(async () => (await inStudio()).keydown).toBe(tries);
+    // A failure says who had the keyboard and whether the click came.
+    await expect.poll(async () => ({ ...(await inStudio()), front: await inFront() })).toMatchObject({ mousedown: expect.any(Number), keydown: tries, front: true });
   }
 
   // Also with Chromium's own switch off, so neither lock leans on the other.

@@ -83,10 +83,13 @@ export function HistoryList({ api, triggers, playbooks, offline, trigger, missed
 
   // "Load older" goes with the last page: the focus then is on the first row it brought, not on the page.
   const table = useRef<HTMLTableElement>(null);
-  const older = useRef<number | undefined>(undefined);
+  const older = useRef<{ readonly from: number; begun: boolean } | undefined>(undefined);
   useEffect(() => {
-    if (view.reading !== undefined || older.current === undefined) return;
-    const from = older.current;
+    if (older.current === undefined) return;
+    // Until the reading has begun this is an earlier drawing's turn: a fast press can come before it.
+    if (view.reading === "older") older.current.begun = true;
+    if (view.reading !== undefined || !older.current.begun) return;
+    const { from } = older.current;
     older.current = undefined;
     const active = document.activeElement;
     if (view.more || (active !== null && active !== document.body)) return;
@@ -201,7 +204,7 @@ export function HistoryList({ api, triggers, playbooks, offline, trigger, missed
             disabled={offline || view.reading === "first"}
             title={offline ? "Needs the kernel" : undefined}
             onClick={() => {
-              older.current = runs.length;
+              older.current = { from: runs.length, begun: false };
               view.loadOlder();
             }}
             data-testid={IDS.loadOlder}

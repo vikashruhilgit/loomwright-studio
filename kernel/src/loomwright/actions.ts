@@ -611,6 +611,7 @@ function manualStep(action: CockpitActionDef, project: string, forced: ForcedMan
       return `Studio does not run ${what} in ${project}: it needs a secret only you can enter, and Studio never asks for one. This one is yours: set it in Loomwright's own setup.`;
     case "never_from_host":
       if (action.name === "config-approve") return `Nobody starts ${what} in ${project}: when a run stops for a changed setup, only the owner's press on its card in Approvals answers it.`;
+      if (action.name === "config-revoke") return `Nobody starts ${what} in ${project}: only the owner's press on Turn off, on the Approved setup page, does it, and for every project at once.`;
       return `Studio does not run ${what} in ${project}: Loomwright says it must never run from Studio. This one is yours, by Loomwright's own rule.`;
     case "manual_only":
       return `Only you start ${what} in ${project}: Wright and signals never do. Press its Run on the Loomwright page to start it.`;

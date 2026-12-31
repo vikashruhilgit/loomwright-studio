@@ -19,7 +19,10 @@
 //   POST /loomwright/approved-setup/approve   body {places: [{workspace_id, review_id}]}: the owner's one press. 202 with the
 //                                             view: it goes on in the kernel, and the view says how each place ended
 //
-// The three on a card and all three of the approved setup are the app's alone, as the lines are. Every POST is refused to a kernel-started session (`isSetupReviewAsk`, `403 session_refused`), before the body is read
+//   POST /loomwright/approved-setup/turn-off  D334, no body: the owner's Turn off, for every project. {outcome, why, file, view}.
+//                                             Takes as long as Loomwright takes, after a read that is running
+//
+// The three on a card and all four of the approved setup are the app's alone, as the lines are. Every POST is refused to a kernel-started session (`isSetupReviewAsk`, `403 session_refused`), before the body is read
 // by the API server and again here. The `studio` CLI loads this part, so it imports only CLI-safe leaves.
 import type { ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
 import { setupChangeWaits, setupReviewsOf } from "../loomwright/setup-review.js";
@@ -27,7 +30,7 @@ import type { SetupReviews, SetupTarget } from "../loomwright/setup-review.js";
 import { approvalView, getApproval } from "../approvals/store.js";
 import { approveSetupCard, leaveSetupCard, openSetupCard } from "../loomwright/setup-card.js";
 import type { SetupCardError } from "../loomwright/setup-card.js";
-import { approvePlaces, approvedSetupView, openPlace } from "../loomwright/setup-first.js";
+import { approvePlaces, approvedSetupView, openPlace, turnOffSetup } from "../loomwright/setup-first.js";
 import type { PlaceShown, SetupFirstError } from "../loomwright/setup-first.js";
 import type { ConsolePart } from "./types.js";
 import { words } from "../host/words.js";
@@ -116,6 +119,7 @@ const FIRST_WORDS: Readonly<Record<SetupFirstError, readonly [status: number, me
   shared_first: [409, "Read what the projects share first."],
   not_shown: [409, "Something changed since this was read, so nothing was approved. Look at it again."],
   busy: [409, "An approval is already being recorded."],
+  turning_off: [409, "The approved setup is being turned off."],
 });
 
 const isPlaceId = (v: unknown): v is number | null => v === null || (Number.isSafeInteger(v) && (v as number) > 0);
@@ -150,6 +154,14 @@ const approveFirst = approvedRoute((req, reviews) => {
   return pressed.ok ? { status: 202, body: { ...approvedSetupView(req.store, reviews) } } : pressed.error;
 });
 
+const turnOff = approvedRoute(async (req, reviews) => {
+  if (!onlyKeys(req.body ?? {}, [])) return "invalid";
+  const turned = await turnOffSetup({ store: req.store, now: req.now });
+  if (!turned.ok) return turned.error;
+  const { ok: _ok, ...body } = turned;
+  return req.store.isOpen ? { status: 200, body: { ...body, view: approvedSetupView(req.store, reviews) } } : UNAVAILABLE;
+});
+
 export const setupReviewPart: ConsolePart = Object.freeze({
   name: "setup-review",
   tools: Object.freeze([]),
@@ -163,6 +175,7 @@ export const setupReviewPart: ConsolePart = Object.freeze({
     { method: "GET", path: "/loomwright/approved-setup", handler: approvedRoute((req, reviews) => ({ status: 200, body: { ...approvedSetupView(req.store, reviews) } })) },
     { method: "POST", path: "/loomwright/approved-setup/open", handler: openFirst },
     { method: "POST", path: "/loomwright/approved-setup/approve", handler: approveFirst },
+    { method: "POST", path: "/loomwright/approved-setup/turn-off", handler: turnOff },
   ] as const),
   handlers: Object.freeze({}),
 });

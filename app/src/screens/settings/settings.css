@@ -42,7 +42,6 @@
   gap: var(--space-3);
   box-sizing: border-box;
   width: 100%;
-  max-width: 760px;
   padding: var(--space-3) var(--space-4);
 }
 .settings-pad > [hidden] {
@@ -588,9 +587,12 @@
 
 /* D201: AI providers (docs/design/mockups/ai-providers.html). One list, one row per AI; a well holds what belongs to
    that AI only, Claude's payment first. */
+/* D336: the sections lie side by side where the window has room, so a switch stays near its words. A grid and not
+   columns of text: a section that opens never moves another to the other side. */
 .settings-pad > div:not([hidden]) {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 560px), 1fr));
+  align-items: start;
   gap: var(--space-5);
 }
 .settings-ai-title {

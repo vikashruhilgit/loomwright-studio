@@ -392,6 +392,7 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
       covered: `${card} closed: another approval of yours covered it.`,
       matches: `${card} closed: nothing is different any more. Nothing was approved.`,
       over: `${card} closed: nothing waits for it any more.`,
+      off: `${card} closed: the approved setup was turned off. What had stopped stays stopped until you resume it.`,
     };
     const outcome = reader(p)("outcome");
     return outcome !== undefined && Object.hasOwn(became, outcome) ? (became[outcome] as string) : `${card} closed.`;
@@ -402,6 +403,8 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const where = g("project") === undefined ? "" : ` for ${g("project")}${g("lane") === undefined ? "" : `, lane ${g("lane")}`}`;
     return `Loomwright recorded your approval of the setup${where}${g("how") === "update" ? ", given with Update Loomwright" : ""}.`;
   },
+  approval_setup_off: () => "You turned the approved setup off, for every project.",
+  approval_setup_stays: () => "What had stopped for a changed setup when it was turned off stays stopped until you resume it.",
   approval_setup_matches: () => "A project's setup was read and is already approved.",
   approval_setup_sent: () => "Studio asked Loomwright to record your approval of a project's setup.",
   approval_setup_resumed: (p) => {
