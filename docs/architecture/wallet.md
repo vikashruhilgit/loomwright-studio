@@ -14,7 +14,7 @@ The helper takes one line of JSON on its input and answers with one line, then e
 | `seal` | no | locks a secret away, in place of an older one |
 | `open` | once | opens up to eight items, or none; at most one may be a login with a site |
 | `remove`, `wipe` | no | deletes one, or everything |
-| `lock` (only on Studio's side) | no | ends an `open` that runs, question included, and drops those that wait; what is being written or removed is finished |
+| `lock` (only on Studio's side) | no | ends an `open` that runs, question included, and drops those that wait, except one with a signal of its own; what is being written or removed is finished |
 
 A call that fails answers with one of eight reasons (`WalletRefusal`), never with the system's own text. A file damaged on purpose can also crash the helper; that reads `failed`.
 
@@ -56,7 +56,7 @@ One locked file, `signed-in`, holds the list of kept sites and their lasting coo
 
 ## The saved logins
 
-Decision: [D316](../decisions/D316.md). Code: `app/electron/wallet/logins.ts`, made by `setUpSavedLogins` in `app/electron/browser/index.ts`. **Nothing calls it yet but the lock,** and it is off where the kept sign-ins are. It shares their helper (`setUpWallet`), so two questions never come at once.
+Decision: [D316](../decisions/D316.md). Code: `app/electron/wallet/logins.ts`, made by `setUpSavedLogins` in `app/electron/browser/index.ts`. **Nothing calls it yet but the lock,** and it is off where the kept sign-ins are. It shares their helper (`setUpWallet`), so two questions never come at once. Each takes back only its own.
 
 | Call | Asks the owner | Does |
 |---|---|---|
@@ -65,7 +65,7 @@ Decision: [D316](../decisions/D316.md). Code: `app/electron/wallet/logins.ts`, m
 | `list` | no | id, site, username, saved, changed. Empty while locked |
 | `add`, `remove` | no | need the open list |
 | `change` | only for a new username without a new password | the site can't change. The login gets another id |
-| `use` | once | gives one login to a piece of work and then overwrites the password. Refuses an address that isn't on the login's exact site (`siteFor`) before it asks |
+| `use` | once | gives one login to a piece of work and then overwrites the password. If a lock comes meanwhile, the answer is `cancelled`. Refuses an address that isn't on the login's exact site (`siteFor`) before it asks |
 | `removeAll` | no | works while locked |
 | `lock` | no | at once: the list and any opened password go. What is being written is finished |
 
@@ -80,7 +80,10 @@ Decision: [D316](../decisions/D316.md). Code: `app/electron/wallet/logins.ts`, m
 - **The folder** is `wallet` in the packaged app's own folder. A development build has `wallet-development`, because it runs a helper that a session may have changed.
 - **Tell the owner when a later change could not be saved.** `keep` says it; after that the lock tries again and says nothing.
 - **One touch for the list of logins and the saved sign-ins together:** the helper can (`open` takes both), but each `unlock` asks for its own. A list that shows both must not ask twice.
-- **Whoever fills a login in** does it inside `use`, and has to expect that a lock overwrites the password meanwhile.
+- **Whoever fills a login in** does it inside `use`, and stops when `locked` says that a lock came: the password is overwritten then.
+- **"Lock now" must lock the logins too.** Today it reaches only the kept sign-ins.
+- **A question holds up everything behind it,** for two minutes at most: a kept sign-in isn't saved while a login's question is on the screen.
+- **Two Studios on one folder overwrite each other's list.** The Mac keeps the installed app to one. Look at it again if that changes.
 - **A username can come from a page.** A screen that shows one must not let odd characters in it change how the rest reads.
 
 ## Another system

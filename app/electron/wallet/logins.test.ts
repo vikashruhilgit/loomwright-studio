@@ -26,24 +26,28 @@ function standIn(files: Files = new Map()) {
   /** Runs before each seal and remove. An answer from it is the answer; `after` says that it happened all the same. */
   let write: ((count: number) => { readonly after: boolean } | undefined) | undefined;
   let count = 0;
-  let stop: (() => void) | undefined;
+  /** `late`: what a question answers once it is let go, whatever took it back meanwhile. */
+  let late: Promise<void> | undefined;
   const change = async (work: () => void): Promise<WalletAnswer> => {
     await settle();
     const wrong = write?.(count++);
     if (wrong === undefined || wrong.after) work();
     return wrong === undefined ? { ok: true } : { ok: false, why: "failed" };
   };
+  /** What `state` and `seal` wait for, once. */
+  let before: (() => void) | undefined;
   const wallet = {
-    state: vi.fn(async (): ReturnType<WalletHelper["state"]> => (ready ? { ready: true, items: [...files.keys()] } : { ready: false, why: "unavailable", items: [...files.keys()] })),
+    state: vi.fn(async (): ReturnType<WalletHelper["state"]> => (before?.(), ready ? { ready: true, items: [...files.keys()] } : { ready: false, why: "unavailable", items: [...files.keys()] })),
     seal: vi.fn((item: WalletItem, secret: Uint8Array) => {
       const copy = Buffer.from(secret);
       return change(() => void files.set(item.item, { site: item.site, secret: copy }));
     }),
-    open: vi.fn(async ([item]: readonly WalletItem[]): Promise<WalletAnswer<{ readonly secrets: readonly Buffer[] }>> => {
+    open: vi.fn(async ([item]: readonly WalletItem[], signal?: AbortSignal): Promise<WalletAnswer<{ readonly secrets: readonly Buffer[] }>> => {
       const file = files.get(item?.item ?? "");
       if (file === undefined) return { ok: false, why: "missing" };
       asked.push(item?.site ?? "the list");
-      if (answer === "wait") await new Promise<void>((done) => (stop = done));
+      await late;
+      if (answer === "wait") await new Promise((done) => signal?.addEventListener("abort", done));
       if (answer === "wait") return { ok: false, why: "cancelled" };
       if (answer !== "yes") return { ok: false, why: answer };
       if (file.site !== item?.site) return { ok: false, why: "refused" };
@@ -52,11 +56,12 @@ function standIn(files: Files = new Map()) {
       return { ok: true, secrets: [secret] };
     }),
     remove: vi.fn((item: string) => change(() => void files.delete(item))),
-    lock: vi.fn(() => stop?.()),
   };
   return {
     wallet, files, asked, given,
     ready: (is: boolean): void => void (ready = is),
+    late: (is: typeof late): void => void (late = is),
+    atState: (does: typeof before): void => void (before = does),
     answer: (is: typeof answer): void => void (answer = is),
     write: (does: typeof write): void => void ([write, count] = [does, 0]),
     list: (): string => files.get("logins")?.secret.toString() ?? "",
@@ -320,6 +325,21 @@ describe("a write that fails", () => {
   }
 });
 
+it("does what is asked for at once one after another, and loses none of it", async () => {
+  const { logins, login, wallet, files } = await withOne();
+  const said = await Promise.all([
+    ...["a", "b", "c", "d"].map((username) => logins.add({ address: SHOP, username, password: bytes(username) })),
+    logins.change(login.id, { password: bytes("new") }),
+    logins.add({ address: SHOP, username: "a", password: bytes("twice") }),
+    logins.remove(login.id),
+  ]);
+  expect(said.map((one) => (one.ok ? "ok" : one.why))).toEqual(["ok", "ok", "ok", "ok", "ok", "already", "missing"]);
+  const next = open(wallet);
+  expect(await next.unlock()).toEqual({ ok: true, unlisted: 0 });
+  expect(await Promise.all(next.list().map(({ id }) => passwordOf(next, id)))).toEqual([["ada", "new"], ...["a", "b", "c", "d"].map((name) => [name, name])]);
+  expect(files.size).toBe(6);
+});
+
 describe("the lock", () => {
   it("takes the list out of memory at once, and what was asked for before it isn't done", async () => {
     const { logins, login, files } = await withOne();
@@ -342,11 +362,9 @@ describe("the lock", () => {
       expect(await passwordOf(next, next.list()[0]?.id ?? "")).toEqual("password" in to ? ["ada", "second"] : ["grace", PASSWORD]);
     }
   });
-  it("takes back its own question, and leaves those of the signed-in sites alone", async () => {
+  it("takes back its own question", async () => {
     const { wallet, answer, asked, login } = await withOne();
     const logins = open(wallet);
-    logins.lock();
-    expect(wallet.lock).not.toHaveBeenCalled();
     answer("wait");
     const calls = [logins.unlock(), logins.unlock()];
     await settle();
@@ -361,22 +379,77 @@ describe("the lock", () => {
     logins.lock();
     expect(await using).toBe("cancelled");
   });
+  it("lets no answer in that comes after it: no password, no list, and nothing is saved", async () => {
+    const { wallet, files, late, given, login, logins, atState } = await withOne();
+    const next = open(wallet);
+    const before = new Map(files);
+    let letGo = (): void => undefined;
+    const hold = (): void => late(new Promise((done) => (letGo = done)));
+    hold();
+    const opening = next.unlock();
+    await settle();
+    next.lock();
+    letGo();
+    expect([await opening, next.locked(), next.list()]).toEqual([refused("cancelled"), true, []]);
+    // Also between the list and the look at the folder.
+    atState(() => next.lock());
+    expect([await next.unlock(), next.locked()]).toEqual([refused("cancelled"), true]);
+    atState(undefined);
+    for (const act of [(work: () => void) => logins.use(login.id, SHOP, work), () => logins.change(login.id, { username: "grace" })]) {
+      await logins.unlock();
+      const work = vi.fn();
+      hold();
+      const acting = act(work);
+      await settle();
+      logins.lock();
+      letGo();
+      expect(await acting).toEqual(refused("cancelled"));
+      expect(work).not.toHaveBeenCalled();
+      late(undefined);
+    }
+    expect(files).toEqual(before);
+    expect(given.length).toBeGreaterThan(3);
+    expect(given.every((secret) => secret.every((byte) => byte === 0))).toBe(true);
+  });
+  it("overwrites a password that still waits to be saved", async () => {
+    const { logins, login } = await withOne();
+    const mine = [bytes("a"), bytes("b")] as const;
+    const calls = [logins.remove(login.id), logins.add({ address: SHOP, username: "b", password: mine[0] }), logins.change(login.id, { password: mine[1] })];
+    logins.lock();
+    expect(mine.map(([byte]) => byte)).toEqual([0, 0]);
+    await Promise.all(calls);
+  });
+  it("comes with removing everything, which also takes what was only half written", async () => {
+    const { logins, login, wallet } = await withOne();
+    const all = logins.removeAll();
+    expect(logins.locked()).toBe(true);
+    expect(await all).toEqual({ ok: true });
+    expect(wallet.remove.mock.calls).toContainEqual([login.id]);
+    const box = await withOne();
+    box.files.delete(box.login.id);
+    await box.logins.removeAll();
+    expect(box.wallet.remove.mock.calls.slice(-2)).toEqual([[box.login.id], ["logins"]]);
+    box.wallet.state.mockResolvedValueOnce({ ready: false, why: "failed", items: [] });
+    expect(await box.logins.removeAll()).toEqual(refused("failed"));
+  });
   it("comes by itself after the last use, but not under a question", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
-      const { wallet, answer, login } = await withOne();
+      const { wallet, answer, late, login } = await withOne();
       const logins = open(wallet);
       await logins.unlock();
       vi.advanceTimersByTime(4 * 60_000);
       await passwordOf(logins, login.id);
       vi.advanceTimersByTime(4 * 60_000);
       expect(logins.locked()).toBe(false);
-      answer("wait");
+      let letGo = (): void => undefined;
+      late(new Promise((done) => (letGo = done)));
       const using = passwordOf(logins, login.id);
       await settle();
       vi.advanceTimersByTime(9 * 60_000);
       expect(logins.locked()).toBe(false);
-      wallet.lock();
+      answer("cancelled");
+      letGo();
       await using;
       vi.advanceTimersByTime(5 * 60_000);
       expect(logins.locked()).toBe(true);
@@ -399,12 +472,13 @@ describe("a password in memory", () => {
     await logins.change(logins.list()[0]?.id ?? "", { password: mine[1] as Buffer });
     await logins.add({ address: SHOP, username: "c", password: mine[2] as Buffer });
     const id = logins.list()[0]?.id ?? "";
-    expect(await logins.use(id, SHOP, async ({ password }) => {
+    let wiped = false;
+    expect(await logins.use(id, SHOP, async ({ password }, locked) => {
       logins.lock();
-      return zero(password);
-    })).toEqual({ ok: true, value: true });
+      wiped = zero(password) && locked.aborted;
+    })).toEqual(refused("cancelled"));
     await logins.add({ address: SHOP, username: "d", password: mine[3] as Buffer });
-    expect(mine.every(zero)).toBe(true);
+    expect([wiped, mine.every(zero)]).toEqual([true, true]);
     // What went to the helper is overwritten too.
     expect(wallet.seal.mock.calls.every(([, secret]) => zero(secret as Buffer))).toBe(true);
   });

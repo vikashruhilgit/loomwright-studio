@@ -31,9 +31,9 @@ export interface WalletHelper {
   state(): Promise<{ readonly ready: true; readonly items: readonly string[] } | { readonly ready: false; readonly why: WalletRefusal; readonly items: readonly string[] }>;
   /** Locks a secret away, in place of an older one. Asks nobody. */
   seal(item: WalletItem, secret: Uint8Array): Promise<WalletAnswer>;
-  /** Asks the owner once and opens all of them, or none. At most one may have a site. */
-  open(items: readonly WalletItem[]): Promise<WalletAnswer<{ readonly secrets: readonly Buffer[] }>>;
-  /** Takes back every `open` that runs or waits; each answers `cancelled`. What is being written or removed is finished. */
+  /** Asks the owner once and opens all of them, or none. At most one may have a site. With a `signal`, that takes it back and `lock` doesn't. */
+  open(items: readonly WalletItem[], signal?: AbortSignal): Promise<WalletAnswer<{ readonly secrets: readonly Buffer[] }>>;
+  /** Takes back every `open` without a signal of its own that runs or waits; each answers `cancelled`. What is being written or removed is finished. */
   lock(): void;
   remove(item: string): Promise<WalletAnswer>;
   /** Removes everything. Asks nobody. */
@@ -115,7 +115,8 @@ export function createWalletHelper(given: { readonly program: string; readonly f
 
   function ask(call: object, limit = QUICK_MS, signal = never): Promise<Record<string, unknown>> {
     const answer = waiting.then(() => run(call, signal, limit));
-    waiting = answer;
+    // Without what it says: the next call may be long in coming, and until then an opened secret would stay in memory.
+    waiting = answer.then(() => undefined);
     return answer;
   }
   const why = (answer: Record<string, unknown>): WalletRefusal => REASONS.find((r) => r === answer.why) ?? "failed";
@@ -129,8 +130,8 @@ export function createWalletHelper(given: { readonly program: string; readonly f
       return answer.ready === true ? { ready: true, items } : { ready: false, why: why(answer), items };
     },
     seal: async (item, secret) => plain(await ask({ call: "seal", items: [item], secret: Buffer.from(secret.buffer, secret.byteOffset, secret.byteLength).toString("base64") })),
-    async open(items) {
-      const answer = await ask({ call: "open", items }, ASK_MS, round.signal);
+    async open(items, signal = round.signal) {
+      const answer = await ask({ call: "open", items }, ASK_MS, signal);
       if (answer.ok !== true) return { ok: false, why: why(answer) };
       const secrets = texts(answer.secrets).map(unshared);
       return secrets.length === items.length ? { ok: true, secrets } : { ok: false, why: "failed" };

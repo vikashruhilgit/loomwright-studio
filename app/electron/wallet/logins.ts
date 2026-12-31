@@ -71,14 +71,14 @@ export interface SavedLogins {
   removeAll(): Promise<LoginAnswer>;
   /**
    * Asks the owner once and gives this one login to `work`. The password is overwritten when `work` is done, and by a lock even before
-   * that. `address` is where it is to be used, and must be on the login's exact site.
+   * that: `locked` says so, and the answer is then `cancelled`, whatever `work` did. `address` is where it is to be used, and must be on the login's exact site.
    */
-  use<T>(id: string, address: string, work: (login: { readonly username: string; readonly password: Buffer }) => T | Promise<T>): Promise<LoginAnswer<{ readonly value: T }>>;
+  use<T>(id: string, address: string, work: (login: { readonly username: string; readonly password: Buffer }, locked: AbortSignal) => T | Promise<T>): Promise<LoginAnswer<{ readonly value: T }>>;
 }
 
 export interface SavedLoginsOptions {
   /** The same one as the signed-in sites have, so that two questions never come at once. */
-  readonly wallet: Pick<WalletHelper, "state" | "seal" | "open" | "lock" | "remove">;
+  readonly wallet: Pick<WalletHelper, "state" | "seal" | "open" | "remove">;
   /** Whether this Studio offers it at all. Off, nothing is ever opened, saved or deleted. */
   readonly on: boolean;
   readonly idleMs?: number;
@@ -147,13 +147,14 @@ export function createSavedLogins({ wallet, on, idleMs = IDLE_MS }: SavedLoginsO
   /** The open list. Undefined while locked. */
   let current: List | undefined;
   let unlisted = 0;
-  /** Goes up with every lock. */
-  let round = 0;
+  /** From one lock to the next. Its signal takes back this store's own questions, and tells whatever comes back late that a lock came. */
+  let round = new AbortController();
   /** Questions of this store that are out. */
   let asking = 0;
   let unlocking: Promise<LoginAnswer<{ readonly unlisted: number }>> | undefined;
   let idle: NodeJS.Timeout | undefined;
   let last: Promise<unknown> = Promise.resolve();
+  /** Every password that is in memory here: opened, or given to be saved. A lock overwrites them. */
   const opened = new Set<Buffer>();
 
   /** Whatever changes the files runs one after another. Nothing here fails with an error: it could quote what was read. */
@@ -168,20 +169,19 @@ export function createSavedLogins({ wallet, on, idleMs = IDLE_MS }: SavedLoginsO
     idle = setTimeout(() => (asking > 0 ? used() : lock()), idleMs);
   }
   function lock(): void {
-    round += 1;
+    round.abort();
+    round = new AbortController();
     current = undefined;
     unlisted = 0;
     unlocking = undefined;
     clearTimeout(idle);
     for (const password of opened) password.fill(0);
     opened.clear();
-    // Only for a question of this store's own: it would take back one of the signed-in sites too.
-    if (asking > 0) wallet.lock();
   }
-  async function ask(item: { readonly item: string; readonly site?: string }): Promise<{ readonly ok: true; readonly secret: Buffer } | { readonly ok: false; readonly why: WalletRefusal }> {
+  async function ask(item: { readonly item: string; readonly site?: string }, mine: AbortSignal): Promise<{ readonly ok: true; readonly secret: Buffer } | { readonly ok: false; readonly why: WalletRefusal }> {
     asking += 1;
     try {
-      const answer: WalletAnswer<{ readonly secrets: readonly Buffer[] }> = await wallet.open([item]);
+      const answer: WalletAnswer<{ readonly secrets: readonly Buffer[] }> = await wallet.open([item], mine);
       if (!answer.ok) return answer;
       const secret = answer.secrets[0];
       return secret === undefined ? no("failed") : { ok: true, secret };
@@ -191,21 +191,21 @@ export function createSavedLogins({ wallet, on, idleMs = IDLE_MS }: SavedLoginsO
   }
 
   /** `mine`: the round it belongs to. A lock that came meanwhile doesn't stop it, but nothing goes back into memory then. */
-  async function writeList(list: List, mine: number): Promise<WalletAnswer> {
+  async function writeList(list: List, mine: AbortSignal): Promise<WalletAnswer> {
     const secret = joined(JSON.stringify({ version: VERSION, ...list }));
     const answer = await wallet.seal(LIST, secret).finally(() => secret.fill(0));
-    if (answer.ok && round === mine) current = list;
+    if (answer.ok && !mine.aborted) current = list;
     return answer;
   }
   /** Only after the list on disk is known to name them as `going`. Answers with those that stayed. */
-  async function clean(list: List, mine: number): Promise<readonly string[]> {
+  async function clean(list: List, mine: AbortSignal): Promise<readonly string[]> {
     const stayed: string[] = [];
     for (const id of list.going) if (!(await wallet.remove(id)).ok) stayed.push(id);
-    if (round === mine && current !== undefined) current = { ...current, going: stayed };
+    if (!mine.aborted && current !== undefined) current = { ...current, going: stayed };
     return stayed;
   }
   /** Writes a login under a new name, in place of `old` if there is one. */
-  async function put(list: List, login: Omit<SavedLogin, "id">, password: Buffer, mine: number, old?: string): Promise<LoginAnswer<{ readonly login: SavedLogin; readonly left?: true }>> {
+  async function put(list: List, login: Omit<SavedLogin, "id">, password: Buffer, mine: AbortSignal, old?: string): Promise<LoginAnswer<{ readonly login: SavedLogin; readonly left?: true }>> {
     // Before anything is waited for: a lock overwrites `password`, and that must not be what is saved.
     const secret = loginFile(login.site, login.username, password);
     try {
@@ -231,19 +231,19 @@ export function createSavedLogins({ wallet, on, idleMs = IDLE_MS }: SavedLoginsO
   }
 
   /** The open list, for something the owner asked for in round `mine`. */
-  const listOf = (mine: number): List | undefined => (round === mine ? current : undefined);
+  const listOf = (mine: AbortSignal): List | undefined => (!mine.aborted ? current : undefined);
 
-  async function openList(mine: number): Promise<LoginAnswer<{ readonly unlisted: number }>> {
-    if (round !== mine) return no("cancelled");
+  async function openList(mine: AbortSignal): Promise<LoginAnswer<{ readonly unlisted: number }>> {
+    if (mine.aborted) return no("cancelled");
     if (current !== undefined) return { ok: true, unlisted };
-    const answer = await ask(LIST);
+    const answer = await ask(LIST, mine);
     try {
-      if (round !== mine) return no("cancelled");
+      if (mine.aborted) return no("cancelled");
       if (!answer.ok && answer.why !== "missing") return answer;
       const read = answer.ok ? readList(answer.secret) : undefined;
       if (typeof read === "string") return no(read);
       const { items, ...state } = await wallet.state();
-      if (round !== mine) return no("cancelled");
+      if (mine.aborted) return no("cancelled");
       // Where the folder can't be read there seem to be no logins.
       if (!state.ready && (read === undefined || state.why === "failed")) return no(state.why);
       const files = items.filter((item) => NAME.test(item));
@@ -255,18 +255,18 @@ export function createSavedLogins({ wallet, on, idleMs = IDLE_MS }: SavedLoginsO
       used();
       const found = unlisted;
       await clean(list, mine);
-      return round === mine ? { ok: true, unlisted: found } : no("cancelled");
+      return !mine.aborted ? { ok: true, unlisted: found } : no("cancelled");
     } finally {
       if (answer.ok) answer.secret.fill(0);
     }
   }
 
   /** The password of one login, after the owner's finger. It is in `opened` until `letGo`. */
-  async function read(login: SavedLogin, mine: number): Promise<LoginAnswer<{ readonly password: Buffer }>> {
-    const answer = await ask({ item: login.id, site: login.site });
-    if (!answer.ok) return round === mine ? answer : no("cancelled");
+  async function read(login: SavedLogin, mine: AbortSignal): Promise<LoginAnswer<{ readonly password: Buffer }>> {
+    const answer = await ask({ item: login.id, site: login.site }, mine);
+    if (!answer.ok) return !mine.aborted ? answer : no("cancelled");
     try {
-      if (round !== mine) return no("cancelled");
+      if (mine.aborted) return no("cancelled");
       const password = passwordIn(answer.secret, login);
       if (typeof password === "string") return no(password);
       opened.add(password);
@@ -291,7 +291,7 @@ export function createSavedLogins({ wallet, on, idleMs = IDLE_MS }: SavedLoginsO
       if (!on) return Promise.resolve(no("unavailable"));
       if (current !== undefined) used();
       if (unlocking !== undefined) return unlocking;
-      const mine = round;
+      const mine = round.signal;
       const asked = inTurn(() => openList(mine)).finally(() => {
         if (unlocking === asked) unlocking = undefined;
       });
@@ -302,7 +302,8 @@ export function createSavedLogins({ wallet, on, idleMs = IDLE_MS }: SavedLoginsO
     locked: () => current === undefined,
     list: () => current?.logins ?? [],
     add({ address, username, password }) {
-      const mine = round;
+      const mine = round.signal;
+      opened.add(password);
       used();
       return inTurn(async () => {
         const list = listOf(mine);
@@ -314,10 +315,11 @@ export function createSavedLogins({ wallet, on, idleMs = IDLE_MS }: SavedLoginsO
         if (list.logins.length >= MOST_LOGINS) return no("full");
         const now = new Date().toISOString();
         return put(list, { site, username, saved: now, changed: now }, password, mine);
-      }).finally(() => password.fill(0));
+      }).finally(() => letGo(password));
     },
     change(id, { username, password }) {
-      const mine = round;
+      const mine = round.signal;
+      if (password !== undefined) opened.add(password);
       used();
       return inTurn(async () => {
         const list = listOf(mine);
@@ -332,14 +334,14 @@ export function createSavedLogins({ wallet, on, idleMs = IDLE_MS }: SavedLoginsO
         const old = await read(login, mine);
         if (!old.ok) return old;
         try {
-          return round === mine ? await put(list, next, old.password, mine, id) : no("cancelled");
+          return !mine.aborted ? await put(list, next, old.password, mine, id) : no("cancelled");
         } finally {
           letGo(old.password);
         }
-      }).finally(() => password?.fill(0));
+      }).finally(() => password && letGo(password));
     },
     remove(id) {
-      const mine = round;
+      const mine = round.signal;
       used();
       return inTurn<{ readonly left?: true }>(async () => {
         const list = listOf(mine);
@@ -366,7 +368,7 @@ export function createSavedLogins({ wallet, on, idleMs = IDLE_MS }: SavedLoginsO
       });
     },
     async use(id, address, work) {
-      const mine = round;
+      const mine = round.signal;
       const login = current?.logins.find((one) => one.id === id);
       if (current === undefined) return no("locked");
       if (login === undefined) return no("missing");
@@ -377,7 +379,9 @@ export function createSavedLogins({ wallet, on, idleMs = IDLE_MS }: SavedLoginsO
         const answer = await read(login, mine);
         if (!answer.ok) return answer;
         password = answer.password;
-        return { ok: true, value: await work({ username: login.username, password }) };
+        if (mine.aborted) return no("cancelled");
+        const value = await work({ username: login.username, password }, mine);
+        return mine.aborted ? no("cancelled") : { ok: true, value };
       } catch {
         // The error could quote it.
         return no("failed");
