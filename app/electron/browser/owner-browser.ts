@@ -415,7 +415,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
   /** Who had the keyboard last. */
   let keyboard: "page" | "studio" | "find" = "studio";
   /** The open tab's page is being searched. `match`: where the page shows the one that was found, in the window. */
-  let finding: { readonly tab: number; words: string; match: Rectangle | undefined; /** The match it made room for. */ aside?: Rectangle | undefined; readonly search: number } | undefined;
+  let finding: { readonly tab: number; words: string; match: Rectangle | undefined; /** The match it made room for. */ aside?: Rectangle | undefined } | undefined;
   let box: { readonly window: BaseWindow; readonly is: FindBox } | undefined;
   /** Where the box is. */
   let boxAt: Rectangle | undefined;
@@ -428,7 +428,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
   let boxMoves: ReturnType<typeof setTimeout> | undefined;
   /** The box had the keyboard when the window lost it. */
   let boxHeld = false;
-  let [askedToFind, searches] = [0, 0];
+  let [askedToFind, searches, askedOver] = [0, 0, ""];
   /** The tab whose next page gets the keyboard: the owner just typed its address and has pressed nothing in Studio since. */
   let next: { readonly tab: number; readonly ofPage: boolean; arrived: boolean } | undefined;
   /** The page that had the keyboard when the window lost it. */
@@ -902,7 +902,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
   };
   const tellBox = (): void => {
     const found = byId(finding?.tab)?.page?.find?.found;
-    box?.is.tell({ asked: askedToFind, search: searches, ...(found === undefined ? {} : { found }) });
+    box?.is.tell({ asked: askedToFind, over: askedOver, search: searches, ...(found === undefined ? {} : { found }) });
   };
   /** Its own process, made with the first page, so that it is there when the owner asks for it. */
   function boxFor(window: StudioWindow): FindBox | undefined {
@@ -938,7 +938,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
     const is = boxFor(window);
     if (is === undefined) return;
     askedToFind += 1;
-    if (finding === undefined) finding = { tab: tab.id, words: "", match: undefined, search: (searches += 1) };
+    if (finding === undefined) finding = { tab: tab.id, words: "", match: undefined };
+    askedOver = finding.words;
     // The menu it was asked from is still there for a moment.
     settle();
     tellBox();
@@ -955,6 +956,9 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
     // The second press on its × is not for the page.
     if (boxAt !== undefined && performance.now() < boxPressedAt + HOLD_MS) leftFrom(boxAt);
     finding = boxAt = undefined;
+    // Told now and not when it opens again: by then the owner may be typing.
+    searches += 1;
+    askedOver = "";
     boxHeld = false;
     clearTimeout(boxMoves);
     endFind(page);
@@ -963,13 +967,16 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
       else giveKeyboardBack(unasked);
     }
     box?.is.hide();
+    tellBox();
     tellSoon();
   }
   function fromBox(raw: unknown): void {
     if (finding === undefined || typeof raw !== "object" || raw === null) return;
-    const { do: what, words } = raw as Record<string, unknown>;
+    const { do: what, words, search: of = searches } = raw as Record<string, unknown>;
     if (what === "end") return endFinding(false);
     if (what === "next" || what === "back") return seek(what);
+    // Typed behind the last search's words, which are gone from the box by now.
+    if (of !== searches) return;
     if (what !== "words" || typeof words !== "string" || words.length > LONGEST_FIND || words === finding.words) return;
     finding.words = words;
     if (words === "") {

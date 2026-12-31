@@ -3042,6 +3042,24 @@ describe("Zoom, Find and Open in my own browser (D314, D315)", () => {
     expect(contents.asks).toBe(0);
   });
 
+  it("Find empties its box when it ends, not when it opens, and takes no words of the last search", async () => {
+    const contents = await searched();
+    const first = box.told.at(-1)?.search ?? -1;
+    box.type("table");
+    browser.act({ do: "find", tab: 1 });
+    expect(box.told.at(-1)).toMatchObject({ over: "table", search: first });
+    box.events.act({ do: "end" });
+    expect(box.told.at(-1)).toEqual({ asked: expect.any(Number), over: "", search: first + 1 });
+    browser.act({ do: "find", tab: 1 });
+    browser.act({ do: "find", tab: 1 });
+    expect(box.told.at(-1)).toMatchObject({ over: "", search: first + 1 });
+    contents.did.length = 0;
+    box.events.act({ do: "words", words: "tablea", search: first });
+    expect(contents.did).toEqual([]);
+    box.events.act({ do: "words", words: "a", search: first + 1 });
+    expect(contents.did.at(-1)).toContain("find a ");
+  });
+
   it("Find goes on from one to the next, and tells only the last answer to the last question", async () => {
     const contents = await searched();
     box.type("ta");
@@ -3050,7 +3068,7 @@ describe("Zoom, Find and Open in my own browser (D314, D315)", () => {
     answer(contents, 2, 1, 1, false);
     expect(box.told.at(-1)).not.toHaveProperty("found");
     answer(contents, 2, 1, 3);
-    expect(box.told.at(-1)).toEqual({ asked: expect.any(Number), search: expect.any(Number), found: { at: 1, of: 3 } });
+    expect(box.told.at(-1)).toEqual({ asked: expect.any(Number), over: "", search: expect.any(Number), found: { at: 1, of: 3 } });
     // The page finished loading: it stays at the one it shows.
     contents.emit("did-stop-loading");
     expect(contents.asks).toBe(2);
