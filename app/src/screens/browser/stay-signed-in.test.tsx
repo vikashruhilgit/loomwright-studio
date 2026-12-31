@@ -155,6 +155,16 @@ describe("under the key", () => {
     expect(said()).toContain("You had signed in to oldmill.example through morningnews.example.");
     expect(within(box()).getByText("Open now, not saved")).toBeTruthy();
   });
+  it("the first site that is kept doesn't close the box, although the tab moves before the window hears of it", async () => {
+    await look(NEWS, NOTHING, [NEWS]);
+    const done = later();
+    await press(STAY);
+    acts(() => tell({ tabs: [{ ...NEWS, kept: true, page: false, loading: true }], open: 1 }));
+    expect(box()).toBeTruthy();
+    kept = { ...NOTHING, saved: true, locked: false, sites: [site("morningnews.example", [1])] };
+    await done({ ok: true });
+    expect(within(box()).getByRole("listitem").textContent).toContain("morningnews.example");
+  });
   it("what came of it is said in a message when the box is closed, without a name once they are locked", async () => {
     await look(NEWS);
     let done = later();

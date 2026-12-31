@@ -338,8 +338,9 @@ export function OwnRow({ api, tab, talk }: { readonly api: StudioBridge; readonl
   const instead = tab.trouble?.instead === true;
   const kept = useKeptTabs(api);
   // On a page of a site also when nothing is kept: that is where the owner says they want to stay signed in.
+  // A tab becomes a kept one before the window hears that something is kept.
   const host = hostOf(tab);
-  const some = api.keptTabs !== undefined && (anyKept(kept) || (host !== "" && tab.kept !== true));
+  const some = api.keptTabs !== undefined && (anyKept(kept) || host !== "" || tab.kept === true);
   const locked = kept.locked && anyKept(kept);
   const key = useRef<HTMLButtonElement>(null);
   /** The tab in whose row the list of sign-ins is open. */
