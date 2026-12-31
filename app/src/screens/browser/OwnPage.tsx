@@ -15,6 +15,7 @@ import { useHeld } from "./held";
 import { EyeButton } from "./EyePopup";
 import { PageMenu, WidthChip, WidthEdge } from "./PageWidth";
 import { keyboardIsFree } from "./popup";
+import { FillOffer, loginsFor, usePutAway } from "./FillLogin";
 import { KeyButton, SignInsBox } from "./SignIns";
 import { StayOffer, askedOf, hostOf } from "./StaySignedIn";
 import { anyKept, useKeptTabs } from "./kept-tabs";
@@ -351,6 +352,20 @@ export function OwnRow({ api, tab, talk }: { readonly api: StudioBridge; readonl
   // Not kept for later: they may be signed in there again by then.
   if (signedOut !== "" && (kept.locked || kept.sites.some(({ name }) => name === signedOut))) setSignedOut("");
   const offers = api.keptTabs !== undefined && tab.offer !== undefined && tab.offer === host && listIn !== id;
+  // Never beside another question: a page after a sign-in asks for no password.
+  const away = usePutAway(api);
+  const { put, back } = away;
+  const fillable = loginsFor(tab, kept).length > 0;
+  const fills = fillable && !offers && listIn !== id && !away.away(tab);
+  const putAway = useCallback((): void => put(tab), [put, tab]);
+  // The owner opened the list while it was locked, and unlocked it there. The page in front wants a password, so they came for that.
+  const cameLocked = useRef(false);
+  useEffect(() => {
+    if (listIn !== id) return void (cameLocked.current = false);
+    back(id);
+    if (locked) cameLocked.current = true;
+    else if (cameLocked.current && fillable) setListIn(undefined);
+  }, [id, listIn, locked, fillable, back]);
   // The list begins with the same.
   useEffect(() => {
     if (listIn === id && tab.offer !== undefined) act(api, { do: "not-now", tab: id });
@@ -389,6 +404,10 @@ export function OwnRow({ api, tab, talk }: { readonly api: StudioBridge; readonl
       {some && !inMenu ? <KeyButton ref={key} onLost={onLost} locked={locked} open={listIn === id} onPress={() => setListIn(listIn === id ? undefined : id)} /> : null}
       {some && listIn === id ? <SignInsBox api={api} tab={tab} button={key} onClose={closeList} onSignedOut={setSignedOut} onLost={onLost} /> : null}
       {offers ? <StayOffer key={`offer-${id}-${host}`} api={api} tab={tab} button={key} /> : null}
+      {fills ? <FillOffer key={`fill-${id}-${tab.fills}-${tab.fillsOn}`} api={api} tab={tab} button={key} onAway={putAway} /> : null}
+      <span className="vh" role="status">
+        {fills ? "A password is saved for this page. Fill in is beside the address." : ""}
+      </span>
       <span className="vh" role="status">
         {offers ? `${tab.login === undefined ? "Stay signed in to" : "Remember"} ${askedOf(host, tab)}? The question is beside the address.` : ""}
       </span>

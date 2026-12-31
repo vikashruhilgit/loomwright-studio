@@ -11,7 +11,7 @@
 //   or its own network, no permission but to copy after the owner's press, no download, no other app, no dialog of a page's own, no background worker.
 // - The open tab's page lies above Studio's own drawing, in its rectangle only, because the owner's mouse and keys must reach it.
 //   While Studio draws something over that rectangle, the page lies below it and gets no click, and under a dialog no key.
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { WebContentsView, nativeImage, session, webContents } from "electron";
 import { CORNER_BAR } from "../../src/api/corner-size";
 import type { BaseWindow, HandlerDetails, Input, MouseInputEvent, Rectangle, Session, WebContents, WebFrameMain, WebPreferences, WindowOpenHandlerResponse } from "electron";
@@ -24,6 +24,8 @@ import { startGuardProxy } from "./guard-proxy";
 import { isAt, localPlace, localVet, studiosOwn } from "./local-pages";
 import type { LocalPlace, StudiosPorts } from "./local-pages";
 import type { GuardProxy } from "./guard-proxy";
+import { FILL_WITHIN_MS, FILL_WORLD, LOOK_SCRIPT, fillScript, markScript, mayFill } from "./fill-login";
+import { LET_GO_MS, leadThrough, letGo } from "./let-go";
 import { findPlace } from "./find-box";
 import type { FindBox, MakeFindBox } from "./find-box";
 import { LONGEST_FIND } from "../../src/find/bridge";
@@ -35,6 +37,7 @@ import type { HintTab } from "./sign-in-hint";
 import type { TypedLogin } from "./typed-login";
 import { placeIn } from "./place-in";
 import { siteAt, siteOf } from "./signed-in";
+import { siteFor } from "../wallet/logins";
 import { addressFor, isSearch } from "./typed";
 import type { BrowserReason } from "./types";
 import { isPacked, unasked } from "./unasked";
@@ -45,12 +48,8 @@ export type TabStore = "own" | "kept";
 const PARTITIONS: Readonly<Record<TabStore, string>> = { own: "studio-own-tabs", kept: "studio-kept-tabs" };
 /** A window without an address: its opener fills it, or gives it one later. */
 const EMPTY = /^(?:about:blank)?$/i;
-/** Where an ended store is led: to no program, because none can listen at port 0. `<-loopback>` takes away Chromium's habit of reaching this computer without the proxy. */
-const NOWHERE = { mode: "fixed_servers", proxyRules: "http://127.0.0.1:0", proxyBypassRules: "<-loopback>" } as const;
 /** An empty window says "Opening…" for this long. Then its opener most likely writes into it, and Studio says that it doesn't show that. */
 const EMPTY_MS = 4_000;
-/** How long a store may take to let go of its proxy, or to take one. */
-const LET_GO_MS = 2_000;
 /** The next page is placed well within this after an empty window in front closed. */
 const STEPS_IN_MS = 1_000;
 /** Electron lays what a page asks for over the real window it hands on, so a page that names this gets no window of Chromium's own. */
@@ -107,6 +106,11 @@ const LONGEST_ADDRESS = 2_048;
 const LONGEST_HOST = 253;
 /** When a page loses the keyboard without the owner's doing, what they were typing must not land in Studio: it is dropped until they pause. */
 const PAUSE_MS = 900;
+/** How often the page in front is asked whether it wants a saved login (D333): only at an address that has one, while they are unlocked. */
+const FILL_LOOK_MS = 700;
+/** Between two looks lies this many times what the last one took, up to a limit. */
+const FILL_LOOK_REST = 50;
+const FILL_LOOK_MOST_MS = 5_000;
 /** Parts of Chromium that no page gets: drawing pages ahead, and the windows that hand a site files or folders to read and write. */
 const NOT_FOR_PAGES = "Prerender2,DocumentPictureInPictureAPI,FencedFrames,FileSystemAccess,FileSystemAccessLocal";
 
@@ -163,8 +167,21 @@ export interface OwnerBrowser {
   readonly takeLogin: (tab: number, host: string) => TypedLogin | undefined;
   /** Overwrites the logins that were read and not saved, everywhere or on one site. */
   readonly forgetLogins: (site?: string) => void;
+  /**
+   * The owner pressed "Fill in" for the page in front, at this exact site. Chooses its fields, before any password is open. Undefined if
+   * this tab isn't in front, has another address or doesn't ask for one password. Whoever gets it ends it.
+   */
+  readonly fillIn: (tab: number, site: string) => Promise<FillIn | undefined>;
   /** The owner hears the kept page in sight, with Studio in front. */
   readonly heard: () => boolean;
+}
+/** One fill, into the fields of one page. */
+export interface FillIn {
+  /** The page moved, the tab isn't in front any more, or it is gone. Then nothing is filled. */
+  readonly over: AbortSignal;
+  /** Once. Everything is looked at again first, here and in the page. "nothing": the page has no password. "unsure": it went or got stuck before it could say. */
+  readonly fill: (username: string, password: Buffer) => Promise<"filled" | "nothing" | "unsure">;
+  readonly end: () => void;
 }
 /** How a tab came to its address, for when it is loaded there again. */
 export interface Led {
@@ -218,6 +235,8 @@ export interface OwnerBrowserOptions {
   readonly mayRead?: (address: string) => Promise<boolean>;
   /** Whether this login is still to be saved. */
   readonly wantsLogin?: (login: { readonly site: string; readonly username: string }) => boolean;
+  /** Whether a login is saved for this exact address and can be used now (D333). Missing: no page is asked for its fields. */
+  readonly hasLogin?: (address: string) => boolean;
   /** The kept store no longer answers, so whoever fills it is to have it renewed. */
   readonly gaveUp?: () => void;
   /** For the tests. */
@@ -296,6 +315,12 @@ interface Page {
   small: string | undefined;
   /** It crashed, and nothing has come in its place yet. */
   gone: boolean;
+  /** The site whose saved login it asks for, as it last said. */
+  fills: string | undefined;
+  /** Which of all pages in Studio's tabs this is: another number for each that came, also at the same address. */
+  landed: number;
+  /** A password was filled into the page that stands there. Until it goes, nobody reads it for Wright: it could write the password into its text. */
+  filled: boolean;
   /** Pictures being taken of it now. */
   stills: number;
   /** The search in it that runs now. */
@@ -402,7 +427,7 @@ const sumOf = (address: string): string => createHash("sha256").update(bare(addr
 const isSame = (one: string, other: string | undefined): boolean => other !== undefined && (one === other || URL.parse(one)?.href === URL.parse(other)?.href);
 const hostOf = (address: string): string => new URL(address).hostname.replace(/^\[|\]$/g, "");
 
-export function createOwnerBrowser({ window: studio, tell, menu, search, outside, leave, lookup = systemLookup, testPort, platform = process.platform, storeFor = () => "own", mayFollow = () => true, used = () => undefined, studiosPorts, mayAsk, mayRead, wantsLogin, mostPlaces = MOST_PLACES, gaveUp, letGoMs = LET_GO_MS, findBox: makeBox }: OwnerBrowserOptions): OwnerBrowser {
+export function createOwnerBrowser({ window: studio, tell, menu, search, outside, leave, lookup = systemLookup, testPort, platform = process.platform, storeFor = () => "own", mayFollow = () => true, used = () => undefined, studiosPorts, mayAsk, mayRead, wantsLogin, hasLogin, mostPlaces = MOST_PLACES, gaveUp, letGoMs = LET_GO_MS, findBox: makeBox }: OwnerBrowserOptions): OwnerBrowser {
   const vet = createVet(lookup, testPort);
   let tabs: Tab[] = [];
   /** The open tab, or undefined for Wright's. */
@@ -494,8 +519,9 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
       const { id, store, page, address, title, loading, trouble, zoom = 1 } = tab;
       const offer = store.name === "own" && page?.there === true && trouble?.instead !== true ? hints?.offered(id) : undefined;
       const login = offer === undefined ? undefined : hints?.login(id);
+      const fills = page?.fills !== undefined && page.fills === fillSite(tab) ? page.fills : undefined;
       const history = page === undefined || page.contents.isDestroyed() ? undefined : page.contents.navigationHistory;
-      return { id, address: address.slice(0, LONGEST_ADDRESS), title: oneLine(title), loading, page: page?.there === true, back: history?.canGoBack() === true, forward: history?.canGoForward() === true, trouble: trouble ?? null, ...(isEmpty({ page, address } as Tab) ? { empty: true as const } : {}), ...(store.name === "kept" ? { kept: true as const } : {}), ...(store.name === "local" ? { local: true as const } : {}), ...(zoom === 1 ? {} : { zoom: Math.round(zoom * 100) }), ...(offer === undefined ? {} : { offer }), ...(login === undefined ? {} : { login }), ...(hints !== undefined && id === open && store.name === "own" && wentThrough(tab) ? { through: true as const } : {}) };
+      return { id, address: address.slice(0, LONGEST_ADDRESS), title: oneLine(title), loading, page: page?.there === true, back: history?.canGoBack() === true, forward: history?.canGoForward() === true, trouble: trouble ?? null, ...(isEmpty({ page, address } as Tab) ? { empty: true as const } : {}), ...(store.name === "kept" ? { kept: true as const } : {}), ...(store.name === "local" ? { local: true as const } : {}), ...(zoom === 1 ? {} : { zoom: Math.round(zoom * 100) }), ...(offer === undefined ? {} : { offer }), ...(login === undefined ? {} : { login }), ...(fills === undefined ? {} : { fills, fillsOn: page?.landed ?? 0 }), ...(hints !== undefined && id === open && store.name === "own" && wentThrough(tab) ? { through: true as const } : {}) };
     }),
   });
   const tellSoon = (): void => {
@@ -513,6 +539,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
   const changed = (): void => {
     if (corner !== undefined && cornerPage() === undefined) endCorner();
     settle();
+    checkFill();
+    lookSoon();
     tellSoon();
   };
 
@@ -760,11 +788,6 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
     if (tab.visits.has(host) || tab.visits.size <= mostPlaces) tab.visits.set(host, { first: Math.min(known.first, turn), last: Math.max(known.last, turn) });
   }
 
-  /** Fails when that takes longer than a store may. */
-  function inTime(work: Promise<void>): Promise<void> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    return Promise.race([work, new Promise<void>((_done, fail) => (timer = setTimeout(fail, letGoMs, new Error("no answer"))))]).finally(() => clearTimeout(timer));
-  }
   /** A new, empty store in place of this one. No page is left that could reach the old one. */
   function replace(of: Store): void {
     // What it still holds is only in memory. If it does answer one day, that goes too.
@@ -778,23 +801,13 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
     of.dropped.clear();
     of.barred.clear();
   }
-  /**
-   * Nothing more gets through at once. The port stays taken until the store is led nowhere and has no connection left: another program there
-   * would get what the store still sends. If that fails or takes too long, the port stays taken for good, and the store is given up.
-   */
-  function letGo(of: Store, proxy: GuardProxy, store: Session): void {
-    proxy.refuse();
-    of.letGo = (async () => {
-      try {
-        await inTime(store.setProxy(NOWHERE));
-        await inTime(store.closeAllConnections());
-        proxy.close();
-      } catch {
-        if (of.session !== store) return;
-        if (of === stores.kept && gaveUp !== undefined) gaveUp();
-        if (of.session === store) replace(of);
-      }
-    })();
+  /** A store that doesn't let go of its proxy is given up, and a tab that opens next waits until that is settled. */
+  function partFrom(of: Store, proxy: GuardProxy, store: Session): void {
+    of.letGo = letGo(proxy, store, letGoMs).then((done) => {
+      if (done || of.session !== store) return;
+      if (of === stores.kept && gaveUp !== undefined) gaveUp();
+      if (of.session === store) replace(of);
+    });
   }
   function start(of: Store): Promise<{ readonly store: Session; readonly proxy: GuardProxy }> {
     const mine = of.ends;
@@ -814,17 +827,135 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
         throw new Error("stopped");
       }
       of.running = proxy;
-      await inTime(store.setProxy({ ...NOWHERE, proxyRules: `http://127.0.0.1:${proxy.port}` }));
+      await leadThrough(store, proxy, letGoMs);
       if (mine !== of.ends) throw new Error("stopped");
       return { store, proxy };
     })());
     started.catch(() => {
       if (mine !== of.ends) return;
-      if (of.running !== undefined && of.session !== undefined) letGo(of, of.running, of.session);
+      if (of.running !== undefined && of.session !== undefined) partFrom(of, of.running, of.session);
       of.running = undefined;
       of.started = undefined;
     });
     return started;
+  }
+
+  // ---- filling in a saved login (D333) ------------------------------------------------------------------------------------
+
+  /** The exact site of the tab's page. Never a page of this computer. */
+  function lookSite({ store, page, trouble: said }: Tab): string | undefined {
+    if (hasLogin === undefined || store.place !== undefined || said?.instead === true || page?.there !== true || page.gone || page.contents.isDestroyed() || page.contents.isCrashed()) return undefined;
+    return siteFor(page.contents.getURL());
+  }
+  /** The same, if a login is saved for it. */
+  function fillSite(tab: Tab): string | undefined {
+    const site = lookSite(tab);
+    return site !== undefined && tab.page !== undefined && hasLogin?.(tab.page.contents.getURL()) === true ? site : undefined;
+  }
+  let landings = 0;
+  let fillLook: ReturnType<typeof setTimeout> | undefined;
+  /** Longer after a slow look, so that a heavy page isn't kept busy with it. */
+  let fillWait = FILL_LOOK_MS;
+  /** Goes on only while the page in front is one of a site at all. Whether a login is saved for it makes no difference to the page: it can notice the look. */
+  function lookSoon(): void {
+    const tab = byId(open);
+    if (fillLook !== undefined || hasLogin === undefined || tab?.page?.there !== true || tab.store.place !== undefined || !tab.address.startsWith("https:")) return;
+    fillLook = setTimeout(() => {
+      void lookForFill().finally(() => {
+        fillLook = undefined;
+        lookSoon();
+      });
+    }, fillWait);
+  }
+  async function lookForFill(): Promise<void> {
+    const tab = byId(open);
+    const page = tab?.page;
+    if (tab === undefined || page === undefined || studio()?.isMinimized() === true || shown?.view !== page.view || shown.small) return;
+    const site = lookSite(tab);
+    let fills: string | undefined;
+    if (site !== undefined && !page.contents.isLoadingMainFrame()) {
+      const began = performance.now();
+      const answer = await inTimeOr(page.contents.executeJavaScriptInIsolatedWorld(FILL_WORLD, [{ code: LOOK_SCRIPT }]));
+      fillWait = Math.min(Math.max(FILL_LOOK_MS, (performance.now() - began) * FILL_LOOK_REST), FILL_LOOK_MOST_MS);
+      if (tab.page !== page || page.contents.isDestroyed()) return;
+      if (fillSite(tab) === site && mayFill(answer, site)) fills = site;
+    }
+    if (page.fills === fills) return;
+    page.fills = fills;
+    tellSoon();
+  }
+  /** Undefined when a page is stuck, or gone. The reason could quote the script. */
+  function inTimeOr(answer: Promise<unknown>): Promise<unknown> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    return Promise.race([answer.catch(() => undefined), new Promise<undefined>((done) => (timer = setTimeout(done, FILL_WITHIN_MS, undefined)))]).finally(() => clearTimeout(timer));
+  }
+
+  /** The page, or one that opened its window and can write into it, has a password that Studio filled in. */
+  function hasFilled(page: Page): boolean {
+    for (let from: Page | undefined = page; from !== undefined; from = from.from) if (from.filled) return true;
+    return false;
+  }
+  /** The same, or a page of that site has one in another tab: the two can hand it on without either having opened the other. */
+  function mayHold(page: Page): boolean {
+    const site = siteAt(page.contents.getURL());
+    return hasFilled(page) || (site !== undefined && tabs.some(({ page: other }) => other?.filled === true && !other.contents.isDestroyed() && siteAt(other.contents.getURL()) === site));
+  }
+  /** The page goes. What it wrote into the windows it opened stays there. */
+  function leaveFilled(page: Page): void {
+    if (!page.filled) return;
+    for (const { page: other } of tabs) if (other !== undefined && other !== page && hasFilled(other)) other.filled = true;
+    page.filled = false;
+  }
+
+  /** The one fill under way. */
+  let filling: { readonly tab: Tab; readonly page: Page; readonly site: string; readonly address: string; readonly over: AbortController } | undefined;
+  /** The tab is in front, on the Browser screen, and its page is the one the owner pressed for. */
+  const mayGoOn = ({ tab, page, site, address }: Omit<NonNullable<typeof filling>, "over">): boolean =>
+    byId(open) === tab && tab.page === page && shown?.view === page.view && !shown.small && fillSite(tab) === site && page.contents.getURL() === address && tab.address === address && !page.contents.isLoadingMainFrame();
+  function endFill(page?: Page): void {
+    if (filling === undefined || (page !== undefined && filling.page !== page)) return;
+    const { over } = filling;
+    filling = undefined;
+    over.abort();
+  }
+  const checkFill = (): void => void (filling !== undefined && !mayGoOn(filling) && endFill());
+  async function fillIn(id: number, site: string): Promise<FillIn | undefined> {
+    const tab = byId(id);
+    const page = tab?.page;
+    if (filling !== undefined || tab === undefined || page === undefined || page.contents.isDestroyed()) return undefined;
+    const mine = { tab, page, site, address: page.contents.getURL(), over: new AbortController() };
+    if (!mayGoOn(mine)) return undefined;
+    filling = mine;
+    const holds = (): boolean => {
+      checkFill();
+      return filling === mine;
+    };
+    const end = (): void => void (filling === mine && endFill());
+    const ask = (code: string): Promise<unknown> => inTimeOr(page.contents.executeJavaScriptInIsolatedWorld(FILL_WORLD, [{ code }]));
+    const mark = randomUUID();
+    if (!mayFill(await ask(markScript(mark)), site) || !holds()) {
+      end();
+      return undefined;
+    }
+    let done = false;
+    return {
+      over: mine.over.signal,
+      end,
+      fill: async (username, password) => {
+        if (done || !holds()) return "nothing";
+        done = true;
+        const had = page.filled;
+        // Before the page has it, and also if it never says so.
+        page.filled = true;
+        const said = await ask(fillScript(mark, site, Date.now() + FILL_WITHIN_MS, username, password));
+        // Only this answer says that it has none.
+        if (said === null && filling === mine) {
+          page.filled = had;
+          return "nothing";
+        }
+        return said === "filled" ? "filled" : "unsure";
+      },
+    };
   }
 
   // ---- a tab's page ----------------------------------------------------------------------------------------------------
@@ -1118,7 +1249,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
     // Given again for a window that Chromium made: with the page alone some of them are lost.
     const view = new WebContentsView({ ...(given === undefined ? {} : { webContents: given.contents }), webPreferences: limitsOf(store) });
     const contents = view.webContents;
-    const page: Page = { view, contents, id: contents.id, there: false, gone: false, stills: 0, find: undefined, heading: undefined, refusal: undefined, way: undefined, noted: false, pressed: -Infinity, copies: -Infinity, clicked: -Infinity, down: "no", asked: false, heldBack: undefined, from: given?.from, led: false, began: false, startsFor: undefined, ways: [], since: -Infinity, used: false, left: false, size: undefined, small: undefined };
+    const page: Page = { view, contents, id: contents.id, there: false, gone: false, fills: undefined, landed: 0, filled: false, stills: 0, find: undefined, heading: undefined, refusal: undefined, way: undefined, noted: false, pressed: -Infinity, copies: -Infinity, clicked: -Infinity, down: "no", asked: false, heldBack: undefined, from: given?.from, led: false, began: false, startsFor: undefined, ways: [], since: -Infinity, used: false, left: false, size: undefined, small: undefined };
     const live = (): boolean => tab.page === page;
     const update = (change: () => void) => (): void => {
       if (!live()) return;
@@ -1190,6 +1321,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
     });
     // It comes before `will-navigate`, and for every way: also for those that no page began.
     contents.on("did-start-navigation", ({ url, isMainFrame, isSameDocument }) => {
+      if (isMainFrame) endFill(page);
       if (!isMainFrame || isSameDocument || (page.startsFor !== undefined && EMPTY.test(url))) return;
       setsOut(page, url);
     });
@@ -1257,6 +1389,11 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
     contents.on("did-navigate", (_event, address) => {
       // The next page can have another process, which knows nothing of the size.
       page.gone = false;
+      leaveFilled(page);
+      page.fills = undefined;
+      page.landed = landings += 1;
+      fillWait = FILL_LOOK_MS;
+      endFill(page);
       if (page.small !== undefined) page.small = UNKNOWN;
       endFind(page);
       if (finding?.tab === tab.id) finding.match = undefined;
@@ -1299,6 +1436,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
     });
     contents.on("did-navigate-in-page", (_event, address, isMainFrame) => {
       // A page can give an empty window an address without loading anything.
+      if (isMainFrame) endFill(page);
       if (!isMainFrame || !live() || !page.there) return;
       // Where the page changes its own address, the site leads on, but only once the owner uses it.
       led(tab, address, isStrange(tab, address) || (tab.brought && !page.used));
@@ -1343,6 +1481,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
     });
     contents.on("render-process-gone", () => {
       page.find = undefined;
+      endFill(page);
       if (!live()) return;
       page.startsFor = undefined;
       page.gone = true;
@@ -1510,6 +1649,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
     hints?.gone(tab.id);
     tab.page = undefined;
     if (page === undefined) return;
+    endFill(page);
+    leaveFilled(page);
     if (shown?.view === page.view) takeAway();
     if (!page.contents.isDestroyed()) page.contents.close({ waitForBeforeUnload: false });
     closeEmpty(page, true);
@@ -1669,7 +1810,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
     if (store === stores.own) through.clear();
     store.ends += 1;
     closeAll((tab) => tab.store === store, () => {
-      if (store.running !== undefined && store.session !== undefined) letGo(store, store.running, store.session);
+      if (store.running !== undefined && store.session !== undefined) partFrom(store, store.running, store.session);
       store.running = undefined;
       store.started = undefined;
     });
@@ -1700,7 +1841,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
     const unread = { ok: false, why: "unread" } as const;
     if (tab === undefined || tab.id !== id || tab.store === stores.kept || tab.trouble?.instead === true || page === undefined || page.contents.isDestroyed()) return unread;
     const before = page.contents.getURL();
-    const no = mayNotRead(before);
+    const no = mayNotRead(before) ?? (mayHold(page) ? ({ ok: false, why: "password" } as const) : undefined);
     if (no !== undefined) return no;
     // A page can lead the tab elsewhere between the owner's click and this. Then it isn't the one they were shown.
     if (!isPage(before, address)) return unread;
@@ -1709,6 +1850,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
     const got = await ask(page, (answer) => Promise.race([answer, late])).catch(() => undefined);
     clearTimeout(timer);
     if (got === undefined || tab.page !== page || page.contents.isDestroyed()) return unread;
+    // Studio filled one in meanwhile.
+    if (mayHold(page)) return { ok: false, why: "password" };
     // Where it is now: what came counts only if it came from there.
     const after = page.contents.getURL();
     return mayNotRead(after) ?? (isPage(after, address) ? read(got, after) : unread);
@@ -1769,6 +1912,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
       // It can stand beside the page, where a menu can lie over it alone. Until the window has seen where it is, it is as covered as the page.
       boxCovered = dialog || (typeof findFree === "boolean" ? !findFree : covered);
       const there = settle() && shown?.small === false;
+      checkFill();
       // The owner went there, so what they press is meant for this screen.
       if (back) uncovered = undefined;
       // Nobody types into what they don't see.
@@ -1869,7 +2013,8 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
       for (const store of Object.values(stores)) endStore(store);
       endLocals();
       clearTimeout(telling);
-      telling = undefined;
+      clearTimeout(fillLook);
+      telling = fillLook = undefined;
     },
     end: (name) => {
       endStore(stores[name]);
@@ -1918,6 +2063,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
     },
     takeLogin: (id, host) => hints?.take(id, host),
     forgetLogins: (site) => hints?.forget(site),
+    fillIn,
     heard: () => {
       const tab = byId(open);
       if (tab?.store !== stores.kept || tab.page === undefined || shown?.covered !== false || shown.view !== tab.page.view || tab.page.contents.isDestroyed()) return false;

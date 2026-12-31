@@ -94,3 +94,19 @@ describe("the saved logins", () => {
     expect(given).toEqual(["pässword", undefined]);
   });
 });
+
+describe("filling in", () => {
+  const ID = "b".repeat(32);
+  const FILL = { do: "fill-login", tab: 3, id: ID, site: "https://shop.test" } as const;
+  it("takes the tab, the login and the site the owner saw, and nothing else", async () => {
+    expect(keptTabsAction({ ...FILL, password: "x" })).toEqual(FILL);
+    for (const wrong of [{ tab: "3" }, { id: "b" }, { site: "" }, { site: undefined }]) expect(keptTabsAction({ ...FILL, ...wrong })).toBeUndefined();
+    const fillLogin = vi.fn(async (): ReturnType<SignedInSites["fillLogin"]> => ({ ok: true }));
+    const act = () => keptTabsAct(sitesOf({ fillLogin }), FILL);
+    expect([await act(), fillLogin.mock.calls]).toEqual([{ ok: true }, [[3, ID, "https://shop.test"]]]);
+    for (const [why, said] of [["moved", "moved"], ["unsure", "unsure"], ["cancelled", "cancelled"], ["locked", "locked"], ["refused", "refused"], ["damaged", "failed"]] as const) {
+      fillLogin.mockResolvedValue({ ok: false, why });
+      expect(await act()).toEqual({ ok: false, why: said });
+    }
+  });
+});

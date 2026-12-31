@@ -82,7 +82,16 @@ const electron = vi.hoisted(() => {
     readonly read: number[] = [];
     /** Whether it says that it has drawn. */
     drawn: () => Promise<unknown> = async () => true;
+    /** What Studio's scripts for a saved login are answered, one after another: at a look, at the press, and at the fill. */
+    fillAnswer: (what: "look" | "mark" | "fill", code: string) => Promise<unknown> = async () => null;
+    readonly fillAsked: string[] = [];
     executeJavaScriptInIsolatedWorld(world: number, [script]: readonly { readonly code: string }[] = []): Promise<unknown> {
+      if (world === 2302) {
+        const code = script?.code ?? "";
+        const what = code.includes('return "filled"') ? "fill" : code.includes("globalThis.studioFill = {") ? "mark" : "look";
+        this.fillAsked.push(what);
+        return this.fillAnswer(what, code);
+      }
       if (script?.code.startsWith("new Promise") === true) return this.drawn();
       this.read.push(world); return this.answer(); }
     /** A screen of twice the points. */
@@ -179,6 +188,7 @@ function studio() {
     views,
     front: true,
     isFocused: () => window.front,
+    isMinimized: (): boolean => false,
     isDestroyed: () => false,
     getContentBounds: () => ({ x: 0, y: 0, width: 1000, height: 700 }),
     contentView: {
@@ -3879,5 +3889,244 @@ describe("noticing a sign-in", () => {
     arrives(popup, "https://login.example/");
     await wait(10);
     expect(tab()?.through).toBe(true);
+  });
+});
+
+describe("filling in a saved login (D333)", () => {
+  const SHOP = "https://shop.example/sign-in";
+  const SITE = "https://shop.example";
+  type Contents = (typeof electron.made)[number];
+  let has: (address: string) => boolean;
+  let page: Contents;
+  let id: number;
+  const wait = (ms = 1_500): Promise<unknown> => vi.advanceTimersByTimeAsync(ms);
+  const arrives = (at: Contents, address: string): void => {
+    at.url = address;
+    at.emit("did-navigate", {}, address);
+  };
+  const make = (more: object = {}): void => {
+    const own = window;
+    browser = createOwnerBrowser({ window: () => own as unknown as StudioWindow, tell: (state) => void told.push(state), menu: () => undefined, search: () => "ecosia", outside: toOutside, leave: () => undefined, platform: "darwin", lookup: async () => [{ address: "1.1.1.1", family: 4 }], storeFor: (address) => (address.startsWith("https://kept.example/") ? "kept" : "own"), studiosPorts: async () => new Set<number>(), hasLogin: (address) => has(address), ...more });
+  };
+  async function at(address: string): Promise<void> {
+    const before = electron.made.length;
+    browser.act({ do: "new" });
+    id = browser.state().open as number;
+    browser.act({ do: "open", tab: id, words: address });
+    // The guard's proxy is a real one, and starts by the real clock.
+    for (let turn = 0; turn < 500 && electron.made.length === before; turn += 1) {
+      await new Promise((done) => setImmediate(done));
+      await wait(1);
+    }
+    page = electron.made.at(-1) as Contents;
+    page.fillAnswer = async (what) => (what === "fill" ? "filled" : [`${SITE}/in`]);
+    arrives(page, address);
+    browser.put({ x: 0, y: 0, width: 400, height: 300 }, "none");
+    await wait();
+  }
+  beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    has = (address) => address.startsWith(`${SITE}/`) || address.startsWith("https://kept.example/") || address.startsWith("https://localhost");
+    make();
+    await at(SHOP);
+  });
+  afterEach(() => void vi.useRealTimers());
+  const fills = () => browser.state().tabs.map((tab) => tab.fills);
+  const word = (): Buffer => Buffer.from("made-up");
+
+  it("says that the page in front asks for a saved login, and takes it back", async () => {
+    expect([fills(), (told.at(-1) as ReturnType<typeof browser.state> | undefined)?.tabs[0]?.fills]).toEqual([[SITE], SITE]);
+    page.fillAnswer = async () => null;
+    await wait();
+    expect([fills(), (told.at(-1) as ReturnType<typeof browser.state> | undefined)?.tabs[0]?.fills]).toEqual([[undefined], undefined]);
+    page.fillAnswer = async () => [`${SITE}/in`];
+    await wait();
+    has = () => false;
+    expect(fills()).toEqual([undefined]);
+  });
+  it("looks at a page alike whether or not a login is saved for it, and says nothing of one that has none", async () => {
+    const looks = async (saved: boolean): Promise<number> => {
+      has = () => saved;
+      await at(SHOP);
+      const before = page.fillAsked.length;
+      await wait(7_000);
+      expect(fills().at(-1)).toBe(saved ? SITE : undefined);
+      return page.fillAsked.length - before;
+    };
+    expect([await looks(true), await looks(false)]).toEqual([10, 10]);
+  });
+  it("asks no page of this computer, out of sight, or where it isn't offered", async () => {
+    const asked = (): Promise<number> => wait(5_000).then(() => page.fillAsked.length);
+    await at("https://localhost:8443/");
+    expect([await asked(), await browser.fillIn(id, "https://localhost:8443")]).toEqual([0, undefined]);
+    await at(SHOP);
+    browser.put(null, "none");
+    const before = page.fillAsked.length;
+    expect(await asked()).toBe(before);
+    make({ hasLogin: undefined });
+    await at(SHOP);
+    expect([await asked(), await browser.fillIn(id, SITE)]).toEqual([0, undefined]);
+  });
+  it("fills once, with everything looked at in between, and also in a kept tab", async () => {
+    for (const address of [SHOP, "https://kept.example/in"]) {
+      await at(address);
+      page.fillAnswer = async (what) => (what === "fill" ? "filled" : []);
+      const into = await browser.fillIn(id, new URL(address).origin);
+      expect([await into?.fill("ada", word()), await into?.fill("ada", word())]).toEqual(["filled", "nothing"]);
+      expect(page.fillAsked.filter((what) => what !== "look")).toEqual(["mark", "fill"]);
+      into?.end();
+    }
+  });
+  it("begins nothing for another site, a tab that isn't in front, a page that loads, or one that asks for no password", async () => {
+    expect([await browser.fillIn(id, "https://www.shop.example"), await browser.fillIn(id + 1, SITE)]).toEqual([undefined, undefined]);
+    const loading = vi.spyOn(page, "isLoadingMainFrame").mockReturnValue(true);
+    expect(await browser.fillIn(id, SITE)).toBeUndefined();
+    loading.mockRestore();
+    for (const answer of [null, ["https://other.example/"]]) {
+      page.fillAnswer = async () => answer;
+      expect(await browser.fillIn(id, SITE)).toBeUndefined();
+    }
+    page.fillAnswer = async () => [];
+    const old = id;
+    browser.act({ do: "new" });
+    expect(await browser.fillIn(old, SITE)).toBeUndefined();
+    browser.act({ do: "pick", tab: old });
+    const into = await browser.fillIn(old, SITE);
+    expect([into !== undefined, await browser.fillIn(old, SITE)]).toEqual([true, undefined]);
+  });
+
+  const MOVES: readonly (readonly [string, () => void])[] = [
+    ["a page that sets out", () => page.emit("did-start-navigation", { url: "https://shop.example/", isMainFrame: true, isSameDocument: false })],
+    ["another page", () => arrives(page, SHOP)],
+    ["another address in the page", () => page.emit("did-navigate-in-page", {}, `${SHOP}#b`, true)],
+    ["another tab", () => browser.act({ do: "new" })],
+    ["another screen", () => void browser.put(null, "none")],
+    ["a closed tab", () => browser.act({ do: "close", tab: id })],
+    ["a crash", () => page.emit("render-process-gone")],
+    ["a lock of its store", () => browser.end("own")],
+    ["Studio's end", () => browser.stop()],
+  ];
+  it.each(MOVES)("%s ends it at once, and nothing is filled", async (_name, moves) => {
+    const into = await browser.fillIn(id, SITE);
+    expect(into?.over.aborted).toBe(false);
+    moves();
+    expect([into?.over.aborted, await into?.fill("ada", word()), page.fillAsked.includes("fill")]).toEqual([true, "nothing", false]);
+  });
+  it.each([["at the press", "mark"], ["by its own word alone", "url"], ["by loading", "loads"], ["by losing its login", "login"]])("a page that changed %s gets nothing", async (_name, how) => {
+    if (how === "mark") {
+      page.fillAnswer = async () => (page.emit("did-start-navigation", { url: SHOP, isMainFrame: true, isSameDocument: false }), []);
+      return expect(await browser.fillIn(id, SITE)).toBeUndefined();
+    }
+    const into = await browser.fillIn(id, SITE);
+    if (how === "url") page.url = `${SITE}/other`;
+    if (how === "loads") vi.spyOn(page, "isLoadingMainFrame").mockReturnValue(true);
+    if (how === "login") has = () => false;
+    expect([await into?.fill("ada", word()), page.fillAsked.includes("fill")]).toEqual(["nothing", false]);
+  });
+  it("a page that is stuck gets a script that runs out, and no error is told", async () => {
+    let code = "";
+    page.fillAnswer = async (what, text) => (what === "fill" ? ((code = text), await new Promise(() => undefined)) : []);
+    const into = await browser.fillIn(id, SITE);
+    const done = into?.fill("ada", word());
+    await wait(6_000);
+    expect(await done).toBe("unsure");
+    expect(await browser.read(id, SHOP)).toEqual({ ok: false, why: "password" });
+    const until = Number(/Date\.now\(\) > (\d+)/.exec(code)?.[1]);
+    expect(until - Date.now()).toBeLessThanOrEqual(5_000);
+    into?.end();
+    page.fillAnswer = async (what) => (what === "fill" ? Promise.reject(new Error("made-up")) : []);
+    expect(await (await browser.fillIn(id, SITE))?.fill("ada", word())).toBe("unsure");
+  });
+  it("nobody reads the page for Wright once it has a password, until it goes", async () => {
+    const TEXT = { address: SHOP, text: "Hello there", cut: false, password: false };
+    page.answer = async () => TEXT;
+    const read = (address = SHOP) => browser.read(id, address);
+    expect((await read()).ok).toBe(true);
+    // One that says it filled nothing has none.
+    page.fillAnswer = async (what) => (what === "fill" ? null : []);
+    const none = await browser.fillIn(id, SITE);
+    await none?.fill("ada", word());
+    none?.end();
+    expect((await read()).ok).toBe(true);
+    page.fillAnswer = async (what) => (what === "fill" ? "filled" : []);
+    const into = await browser.fillIn(id, SITE);
+    // Read while it is filled in: what comes doesn't count either.
+    page.answer = async () => (await into?.fill("ada", word()), TEXT);
+    expect([await read(), await read(), await browser.still(id, SHOP)]).toEqual(Array(3).fill({ ok: false, why: "password" }));
+    arrives(page, `${SITE}/account`);
+    page.answer = async () => ({ ...TEXT, address: `${SITE}/account` });
+    expect((await read(`${SITE}/account`)).ok).toBe(true);
+  });
+  it("a second try that fills nothing doesn't forget the first", async () => {
+    for (const answer of ["filled", null]) {
+      page.fillAnswer = async (what) => (what === "fill" ? answer : []);
+      const into = await browser.fillIn(id, SITE);
+      expect(await into?.fill("ada", word())).toBe(answer === null ? "nothing" : "filled");
+      into?.end();
+    }
+    expect(await browser.read(id, SHOP)).toEqual({ ok: false, why: "password" });
+  });
+  it.each([false, true])("nor does anyone read the window it opened, also once the page itself is gone: %s", async (gone) => {
+    page.emit("input-event", {}, { type: "mouseUp" });
+    page.openHandler({ referrer: { url: SHOP, policy: "strict-origin-when-cross-origin" }, url: `${SITE}/help`, disposition: "foreground-tab" } as never);
+    const popup = electron.made.at(-1) as Contents;
+    arrives(popup, `${SITE}/help`);
+    await wait(10);
+    const child = browser.state().tabs.find((tab) => tab.address === `${SITE}/help`)?.id as number;
+    popup.answer = async () => ({ address: popup.url, text: "Hello there", cut: false, password: false });
+    const read = () => (browser.act({ do: "pick", tab: child }), browser.read(child, popup.url));
+    expect((await read()).ok).toBe(true);
+    browser.act({ do: "pick", tab: id });
+    browser.put({ x: 0, y: 0, width: 400, height: 300 }, "none");
+    const into = await browser.fillIn(id, SITE);
+    expect(await into?.fill("ada", word())).toBe("filled");
+    into?.end();
+    if (gone) arrives(page, `${SITE}/account`);
+    expect(await read()).toEqual({ ok: false, why: "password" });
+    if (!gone) return;
+    arrives(popup, `${SITE}/more`);
+    expect((await read()).ok).toBe(true);
+  });
+  it("nor another tab of that site, for as long as the page stands", async () => {
+    const first = id;
+    const away = page;
+    await at("https://help.shop.example/");
+    const [second, other] = [id, page];
+    other.answer = async () => ({ address: other.url, text: "Hello there", cut: false, password: false });
+    const read = () => browser.read(second, other.url);
+    expect((await read()).ok).toBe(true);
+    browser.act({ do: "pick", tab: first });
+    browser.put({ x: 0, y: 0, width: 400, height: 300 }, "none");
+    const into = await browser.fillIn(first, SITE);
+    expect(await into?.fill("ada", word())).toBe("filled");
+    into?.end();
+    browser.act({ do: "pick", tab: second });
+    expect(await read()).toEqual({ ok: false, why: "password" });
+    arrives(away, `${SITE}/account`);
+    expect((await read()).ok).toBe(true);
+  });
+  it("gives each page that asks its own number, also at the same address", async () => {
+    const on = () => browser.state().tabs[0]?.fillsOn;
+    const first = on();
+    page.emit("did-navigate-in-page", {}, `${SHOP}#b`, true);
+    expect(on()).toBe(first);
+    arrives(page, SHOP);
+    await wait();
+    expect([typeof first, typeof on(), on() === first]).toEqual(["number", "number", false]);
+  });
+  it("looks less often after a slow look, and never while Studio is minimised", async () => {
+    const looks = async (ms: number): Promise<number> => {
+      const before = page.fillAsked.length;
+      await wait(ms);
+      return page.fillAsked.length - before;
+    };
+    page.fillAnswer = () => new Promise((done) => setTimeout(done, 60, []));
+    await wait(5_000);
+    expect(await looks(9_180)).toBeLessThanOrEqual(4);
+    page.fillAnswer = async () => [];
+    await wait(5_000);
+    expect(await looks(7_000)).toBe(10);
+    vi.spyOn(window, "isMinimized").mockReturnValue(true);
+    expect(await looks(7_000)).toBe(0);
   });
 });

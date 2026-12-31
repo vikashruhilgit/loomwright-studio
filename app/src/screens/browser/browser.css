@@ -544,6 +544,35 @@
   height: 45px;
   padding: 0 12px;
 }
+/* "Fill in" for the page in front (D333). */
+.eye-popup.fill-offer {
+  flex-direction: row;
+  align-items: flex-start;
+  padding-right: 8px;
+}
+.fill-offer > ul {
+  flex: 1;
+  min-width: 0;
+  max-height: 208px;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.fill-offer .sign-ins-one {
+  padding: 10px 4px 10px 12px;
+}
+.fill-offer > .own-row-button {
+  margin-top: 13px;
+}
+.fill-who {
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fill-place {
+  overflow-wrap: anywhere;
+}
 /* A saved password under its site (D328). */
 .login-line,
 .login-ask {

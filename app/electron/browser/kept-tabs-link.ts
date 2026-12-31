@@ -21,12 +21,12 @@ export async function keptTabsState(sites: SignedInSites): Promise<KeptTabsState
 
 const text = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= 300;
 const ID = /^[0-9a-f]{32}$/;
-const DOES: Readonly<Record<KeptTabsAction["do"], true>> = { remember: true, "change-login": true, "delete-login": true, "open-login": true, "delete-all-logins": true, keep: true, never: true, "ask-again": true, save: true, open: true, "sign-out": true, unlock: true, lock: true, "sign-out-of-everything": true };
+const DOES: Readonly<Record<KeptTabsAction["do"], true>> = { remember: true, "change-login": true, "delete-login": true, "open-login": true, "fill-login": true, "delete-all-logins": true, keep: true, never: true, "ask-again": true, save: true, open: true, "sign-out": true, unlock: true, lock: true, "sign-out-of-everything": true };
 
 /** The window's words are checked here. Undefined for anything that isn't an action. */
 export function keptTabsAction(given: unknown): KeptTabsAction | undefined {
   if (typeof given !== "object" || given === null) return undefined;
-  const { do: what, tab, host, name, stay, login, id, username, password } = given as Readonly<Record<string, unknown>>;
+  const { do: what, tab, host, name, stay, login, id, site, username, password } = given as Readonly<Record<string, unknown>>;
   if (typeof what !== "string" || !Object.hasOwn(DOES, what)) return undefined;
   if (what === "keep" || what === "never" || what === "ask-again") return Number.isSafeInteger(tab) && text(host) ? { do: what, tab: tab as number, host } : undefined;
   if (what === "remember") return Number.isSafeInteger(tab) && text(host) && typeof stay === "boolean" && typeof login === "boolean" && (stay || login) ? { do: what, tab: tab as number, host, stay, login } : undefined;
@@ -34,6 +34,7 @@ export function keptTabsAction(given: unknown): KeptTabsAction | undefined {
     const typed = password === undefined || (typeof password === "string" && password.length > 0 && password.length <= 1_024);
     return ID.test(String(id)) && typeof username === "string" && username.length <= 320 && typed ? { do: what, id: String(id), username, ...(password === undefined ? {} : { password: password as string }) } : undefined;
   }
+  if (what === "fill-login") return Number.isSafeInteger(tab) && ID.test(String(id)) && text(site) ? { do: what, tab: tab as number, id: String(id), site } : undefined;
   if (what === "delete-login" || what === "open-login") return ID.test(String(id)) ? { do: what, id: String(id) } : undefined;
   if (what === "save" || what === "open" || what === "sign-out") return text(name) ? { do: what, name } : undefined;
   return { do: what as "unlock" | "lock" | "sign-out-of-everything" | "delete-all-logins" };
@@ -68,6 +69,10 @@ export async function keptTabsAct(sites: SignedInSites, action: KeptTabsAction):
       return loginAnswer(await sites.removeLogin(action.id));
     case "delete-all-logins":
       return loginAnswer(await sites.removeLogins());
+    case "fill-login": {
+      const done = await sites.fillLogin(action.tab, action.id, action.site);
+      return done.ok ? ok : { ok: false, why: done.why === "moved" || done.why === "unsure" ? done.why : whyOf(done.why) };
+    }
     case "open-login":
       return shown(sites.openLogin(action.id), sites);
     case "never":

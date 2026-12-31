@@ -7,6 +7,7 @@ import { openTogether } from "../wallet/one-touch";
 import type { CookieJar, JarCookie } from "./cookie-jar";
 import { createSignedInSites } from "./signed-in";
 import type { SignedInOptions } from "./signed-in";
+import type { FillIn } from "./owner-browser";
 
 const SITE = "https://shop.test";
 const PASSWORD = "made-up-password";
@@ -68,6 +69,7 @@ function studio(files: Files = new Map()) {
       return login;
     }),
     forgetLogins: vi.fn(),
+    fillIn: vi.fn(async (_tab: number, _site: string): Promise<FillIn | undefined> => undefined),
   };
   const never = { known: () => new Set<string>(), read: async () => undefined, has: vi.fn(async (site: string) => site === "never.test"), add: vi.fn(async () => true), remove: async () => true, clear: async () => true };
   const logins = createSavedLogins({ wallet, on: true, idleMs: null });
@@ -275,4 +277,70 @@ it("a lock that comes before the question means that nobody is asked", async () 
   const wallet = { state: async () => ({ ready: true as const, items: [signIns.item, LIST.item] }), open };
   const no = { ok: false, why: "cancelled" };
   expect([await openTogether(wallet, signIns, () => true), open.mock.calls]).toEqual([{ signIns: no, logins: no }, []]);
+});
+
+describe("filling in (D333)", () => {
+  async function ready() {
+    const it = await withBoth();
+    await it.sites.unlock();
+    const [over, got] = [new AbortController(), [] as { username: string; text: string; password: Buffer }[]];
+    const into = { over: over.signal, fill: vi.fn(async (username: string, password: Buffer) => (got.push({ username, text: password.toString(), password }), "filled" as "filled" | "nothing" | "unsure")), end: vi.fn() };
+    it.tabs.fillIn.mockResolvedValue(into);
+    return { ...it, over, into, got, id: it.sites.logins().list[0]?.id ?? "" };
+  }
+  it("asks once, with the site's name, and overwrites the password when the page has it", async () => {
+    const it = await ready();
+    expect([it.sites.hasLogin(`${SITE}/in`), it.sites.hasLogin("https://www.shop.test/"), it.sites.hasLogin("http://shop.test/")]).toEqual([true, false, false]);
+    expect(await it.sites.fillLogin(1, it.id, SITE)).toEqual({ ok: true });
+    expect([it.tabs.fillIn.mock.calls, it.asked.slice(1), it.got.map(({ username, text }) => [username, text]), it.got.map(({ password }) => blank(password)), it.given.map(blank)]).toEqual([[[1, SITE]], [SITE], [["ada", PASSWORD]], [true], [true, true, true]]);
+    expect(it.into.end).toHaveBeenCalledOnce();
+  });
+  it("asks for no finger while locked, for a login of another site, or without a page for it", async () => {
+    const it = await ready();
+    expect([await it.sites.fillLogin(1, it.id, "https://other.test"), await it.sites.fillLogin(1, "f".repeat(32), SITE)]).toEqual([{ ok: false, why: "missing" }, { ok: false, why: "missing" }]);
+    it.tabs.fillIn.mockResolvedValue(undefined);
+    expect(await it.sites.fillLogin(1, it.id, SITE)).toEqual({ ok: false, why: "moved" });
+    await it.sites.lock();
+    expect([await it.sites.fillLogin(1, it.id, SITE), it.sites.hasLogin(SITE), it.asked.length]).toEqual([{ ok: false, why: "locked" }, false, 1]);
+  });
+  it("takes the question back when the page moves, or a lock comes", async () => {
+    for (const how of ["moved", "cancelled"] as const) {
+      const it = await ready();
+      it.finger("wait");
+      const done = it.sites.fillLogin(1, it.id, SITE);
+      await vi.waitFor(() => expect(it.asked.length).toBe(2));
+      if (how === "moved") it.over.abort();
+      else void it.sites.lock();
+      expect([await done, it.got, it.into.end.mock.calls.length]).toEqual([{ ok: false, why: how }, [], 1]);
+    }
+  });
+  it("gives nothing to a page that moved just as the finger came", async () => {
+    const it = await ready();
+    const { open } = it.wallet;
+    it.wallet.open = async (...given) => {
+      const answer = await open(...given);
+      it.over.abort();
+      return answer;
+    };
+    expect([await it.sites.fillLogin(1, it.id, SITE), it.got, it.given.map(blank)]).toEqual([{ ok: false, why: "moved" }, [], [true, true, true]]);
+  });
+  it("says a no of the owner's, and a page that didn't take it", async () => {
+    const it = await ready();
+    it.finger("cancelled");
+    expect(await it.sites.fillLogin(1, it.id, SITE)).toEqual({ ok: false, why: "cancelled" });
+    it.finger("yes");
+    it.into.fill.mockResolvedValueOnce("nothing");
+    expect(await it.sites.fillLogin(1, it.id, SITE)).toEqual({ ok: false, why: "moved" });
+    it.into.fill.mockResolvedValueOnce("unsure");
+    expect(await it.sites.fillLogin(1, it.id, SITE)).toEqual({ ok: false, why: "unsure" });
+    it.into.fill.mockRejectedValueOnce(new Error(PASSWORD));
+    expect(await it.sites.fillLogin(1, it.id, SITE)).toEqual({ ok: false, why: "failed" });
+  });
+  it("goes by what the page said when a lock comes right after", async () => {
+    for (const [said, answer] of [["filled", { ok: true }], ["unsure", { ok: false, why: "unsure" }]] as const) {
+      const it = await ready();
+      it.into.fill.mockImplementationOnce(async () => (void it.sites.lock(), said));
+      expect(await it.sites.fillLogin(1, it.id, SITE)).toEqual(answer);
+    }
+  });
 });
