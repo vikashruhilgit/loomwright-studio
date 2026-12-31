@@ -485,10 +485,10 @@ test("AC1 (item 16): when the kernel stops the shared band shows and the screen 
   const { page } = await openPopulated();
   const history = await (await openHistory(page)).allTextContents();
   await byId(page, "automations-tab-schedules").click();
+  await expect(byId(page, IDS.entryName)).toHaveCount(5);
+  await expect(byId(page, IDS.select)).toHaveCount(6);
   const timeline = await texts(page, IDS.entryName);
   const triggers = await texts(page, IDS.select);
-  expect(timeline).toHaveLength(5);
-  expect(triggers).toHaveLength(6);
   await fixture?.stop();
   await expect(bands(page).first()).toBeVisible({ timeout: 20_000 });
   await expect(bands(page)).toHaveCount(1);
@@ -524,8 +524,10 @@ test("AC1 (item 16): when the kernel stops the shared band shows and the screen 
   await expect(byId(page, IDS.screen)).toBeVisible();
   expect(await texts(page, IDS.entryName), "the timeline survives a remount").toEqual(timeline);
   await byId(page, "automations-tab-history").click();
+  await expect(byId(page, IDS.table)).toBeVisible();
   expect(await byId(page, IDS.fire).allTextContents(), "the history survives a remount").toEqual(history);
   await byId(page, "automations-tab-schedules").click();
+  await expect(byId(page, IDS.triggers)).toBeVisible();
   await expect(byId(page, IDS.unknown)).toHaveCount(0);
   await expect(byId(page, "titlebar-subtitle")).toHaveText("5 upcoming · 4 triggers on · last known");
   await expect(bands(page)).toHaveCount(1);
