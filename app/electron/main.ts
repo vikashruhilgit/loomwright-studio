@@ -16,6 +16,7 @@ import type { ApiRequest, FeedRelayFrame, KernelLogReveal, KernelUpdate, KeptTab
 import { createPhraseStore, fakeVaultThatAsks } from "./approval-phrase";
 import type { Vault } from "./approval-phrase";
 import { startAppHeartbeat } from "./app-heartbeat";
+import { createFindBox } from "./browser/find-box";
 import { createBrowserLink } from "./browser/kernel-link";
 import { createBrowserOnScreen } from "./browser/on-screen";
 import type { BrowserOnScreen } from "./browser/on-screen";
@@ -378,9 +379,9 @@ function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice
     if (!fromOwner(event)) throw new Error("refused");
     ownTabs?.act(action);
   });
-  ipcMain.handle(CHANNELS.ownTabsPlace, async (event, place: unknown, cover: unknown, corner: unknown) => {
+  ipcMain.handle(CHANNELS.ownTabsPlace, async (event, place: unknown, cover: unknown, corner: unknown, findFree: unknown) => {
     if (!fromOwner(event)) throw new Error("refused");
-    return ownTabs?.put(place, cover, corner) ?? false;
+    return ownTabs?.put(place, cover, corner, findFree) ?? false;
   });
   ipcMain.handle(CHANNELS.ownTabsRead, async (event, tab: unknown, address: unknown): Promise<OwnPageText> => {
     if (!fromOwner(event)) throw new Error("refused");
@@ -505,6 +506,7 @@ async function main(): Promise<void> {
         menu: (contents) => addContextMenu(contents, () => window),
         search: () => prefs.searchEngine(),
         outside: (address) => shell.openExternal(address),
+        findBox: createFindBox(join(app.getAppPath(), "dist-electron", "find-preload.cjs"), (contents) => void contents.loadFile(join(app.getAppPath(), "dist", "find.html")).catch(() => undefined), (contents) => addContextMenu(contents, () => window)),
         leave: (how) => (how === "quit" ? app.quit() : how === "hide" ? app.hide() : window?.minimize()),
       }, () => signedIn)
     : undefined;
