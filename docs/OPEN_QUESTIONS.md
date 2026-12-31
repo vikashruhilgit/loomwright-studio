@@ -821,3 +821,7 @@ Built and tested with a stand-in for Claude only; no paid call was made.
 
 - [ ] **A real agent finds the right chat.** Let one crew member write in another's chats and ask it for something only that chat knows. It should list the chats, pick the right one, and end its turn after asking.
 - [ ] **The asked agent keeps to itself what it was told to.** Tell it something is private, then have the other one ask. This is guidance, so try it more than once.
+
+### Studio, or its test, at times didn't finish closing on GitHub's Linux (2026-12-31, cause unknown)
+
+- [ ] **What hangs after "Find's box keeps its clicks and its letters" in `app/e2e/own-tabs-input.spec.ts`.** The test passes, then its clean-up runs out of time. Seen on GitHub's Linux only: in 3 of about 210 rounds, and once in a pull request's own run. A search on the same day had none in 374 rounds, with 60 of them asking the app something first and 314 closing just as the test does. The longest close took 139 ms. So it isn't known whether Studio, Electron, Playwright or the test hangs, nor whether the owner could meet it when quitting. No fix was made on a guess. If it comes back, time the three closes apart and read the main process's stack before ending it.

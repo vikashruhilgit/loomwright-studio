@@ -65,8 +65,8 @@ test("against the fixture kernel, the window shows the sidebar's twelve entries,
   }));
   // Kept tabs are offered only in a build that isn't packaged, as this one, and never on Windows (D283).
   // Windows has no talk yet, a first start of its own, and a kernel that is changed from the window (D276).
-  const api = ["browser", "chooseFolder", "connection", "feed", "homeDir", "keptTabs", "microphone", "onHistorySwipe", "onNavigate", "openExternal", "ownTabs", "platform", "prefs", "quit", "request", "revealKernelLog", "talk", "talkPhrases", "voice", "voiceApproval"];
-  expect(exposed).toEqual({ api: WINDOWS ? [...api.filter((part) => !["keptTabs", "microphone", "talk", "talkPhrases", "voice", "voiceApproval"].includes(part)), "setup", "kernelUpdate"].sort() : api, require: "undefined", process: "undefined" });
+  const api = ["browser", "chooseFolder", "connection", "feed", "floating", "homeDir", "keptTabs", "microphone", "onHistorySwipe", "onNavigate", "openExternal", "ownTabs", "platform", "prefs", "quit", "request", "revealKernelLog", "talk", "talkPhrases", "voice", "voiceApproval"];
+  expect(exposed).toEqual({ api: WINDOWS ? [...api.filter((part) => !["floating", "keptTabs", "microphone", "talk", "talkPhrases", "voice", "voiceApproval"].includes(part)), "setup", "kernelUpdate"].sort() : api, require: "undefined", process: "undefined" });
 });
 
 test("with no kernel answering, the window shows the kernel unreachable band", async () => {

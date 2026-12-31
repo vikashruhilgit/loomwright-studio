@@ -9,6 +9,6 @@ export default defineConfig({
   base: "./",
   // `selfStop` acts in vitest only: a stuck or abandoned test run ends itself.
   plugins: [react(), selfStop()],
-  // `find.html` is the box of Find, which has a view of its own (D315).
-  build: { outDir: "dist", emptyOutDir: true, rollupOptions: { input: ["index.html", "find.html"] } },
+  // `find.html` is the box of Find, which has a view of its own (D315), and `floating.html` the small window above other apps (D323).
+  build: { outDir: "dist", emptyOutDir: true, rollupOptions: { input: ["index.html", "find.html", "floating.html"] } },
 });

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockInstance } from "vitest";
 import type { ApiResult, FeedRelayFrame } from "../src/api/contract";
 import { TRAY_SEAM_ENV, TRAY_SEAM_GLOBAL } from "../src/screens/menubar/state";
+import type { Floating } from "./floating";
 import type { TrayModel, TraySeam } from "../src/screens/menubar/state";
 import type { KernelConnection } from "./kernel-connection";
 
@@ -890,5 +891,26 @@ describe("the e2e seam", () => {
     await start(kernel);
     expect(electron.trays).toHaveLength(0);
     expect(model()).toMatchObject({ state: "waiting", count: 1 });
+  });
+});
+
+describe("Wright above other apps (D323)", () => {
+  it("has its lines only while the window says so, between Open and the rest, and passes a press on", async () => {
+    const { kernel } = fakeKernel();
+    const press = vi.fn();
+    let lines: ReturnType<Floating["menu"]> = [];
+    let changed = (): void => undefined;
+    stops.push(createTray({ kernel, showWindow, showBrowser, floating: { attend: () => undefined, end: () => undefined, menu: () => lines, press, onMenu: (told) => void (changed = told) } }));
+    await settle();
+    expect(item("floating")).toBeUndefined();
+    lines = [{ id: "floating", label: "Hide floating Wright" }, { id: "floating-keys", label: "Use floating Wright with the keyboard" }];
+    changed();
+    expect(lastTray()?.menu?.template.map((i) => i.label ?? "—").slice(0, 7)).toEqual(["idle · 0 waiting on you", "—", "Open Loomwright Studio", "Hide floating Wright", "Use floating Wright with the keyboard", "—", "Pause all"]);
+    await seam().click("floating");
+    expect(press.mock.calls).toEqual([["floating"]]);
+    lines = [];
+    changed();
+    await seam().click("floating");
+    expect(press).toHaveBeenCalledTimes(1);
   });
 });

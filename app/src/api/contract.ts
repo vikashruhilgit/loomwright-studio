@@ -6333,6 +6333,8 @@ export interface StudioBridge {
   microphone?: MicrophoneBridge;
   /** A talk with Wright (D216). It carries words and states, never sound. Optional, as `prefs`. */
   talk?: TalkBridge;
+  /** Wright above other apps during a talk (D323). Optional, as `prefs`. */
+  floating?: FloatingBridge;
   /** Approving a card by voice (D243): the switch and the phrase. Optional, as `prefs`. */
   voiceApproval?: VoiceApprovalBridge;
   /** The page of a browser task (D230): where it sits in the window. Optional, as `prefs`. */
@@ -6966,6 +6968,53 @@ export interface TalkBridge {
   /** Stops the card that is read, answered or about to be approved: it waits. */
   stopCard(): Promise<void>;
   onEvent(listener: (event: TalkEvent) => void): () => void;
+}
+
+/** The owner's choices for Wright above other apps (D323). `small`: it begins as only Wright. */
+export interface FloatingSettings {
+  readonly on: boolean;
+  readonly small: boolean;
+}
+export const FLOATING_SETTINGS: FloatingSettings = Object.freeze({ on: false, small: false });
+
+export const FLOATING_STATES = ["starting", "listening", "working", "speaking", "muted", "hold", "needs"] as const;
+export type FloatingState = (typeof FLOATING_STATES)[number];
+/** What the button with the microphone does now. `opening`: it is on its way, and a press keeps it closed. */
+export const FLOATING_MICS = ["mute", "unmute", "carry-on", "opening", "none"] as const;
+export type FloatingMic = (typeof FLOATING_MICS)[number];
+/** A press that is about the talk. Each says what the owner saw, so one that comes after a change does nothing. */
+export const FLOATING_PRESSES = ["mute", "unmute", "carry-on", "end"] as const;
+export type FloatingPress = (typeof FLOATING_PRESSES)[number];
+
+/** All that the floating window is told of a talk. Never what is on a card. */
+export interface FloatingShown {
+  readonly state: FloatingState;
+  readonly mic: FloatingMic;
+  /** The state in a word. */
+  readonly title: string;
+  readonly words: string;
+  /** How loud it is, 0 to 5. */
+  readonly level: number;
+  /** How often something began to need the owner during this talk. */
+  readonly needs: number;
+}
+
+/**
+ * Where the owner looks, for what Studio's window tells of a talk. `off`: the setting is, and nothing is told. `front`: at
+ * Studio itself. `away`: at another app, and the floating window isn't there. `seen`: it is, and the level is told too.
+ */
+export type FloatingWants = "off" | "front" | "away" | "seen";
+
+export interface FloatingBridge {
+  /** Null: this copy of Studio can't float. */
+  get(): Promise<FloatingSettings | null>;
+  /** Rejects when it can't be saved, and then nothing changed. */
+  set(patch: Partial<FloatingSettings>): Promise<FloatingSettings>;
+  wants(): Promise<FloatingWants>;
+  onWants(listener: (wants: FloatingWants) => void): () => void;
+  /** `null`: no talk is on. */
+  tell(shown: FloatingShown | null): Promise<void>;
+  onPress(listener: (press: FloatingPress) => void): () => void;
 }
 
 /** D143: what kind of AI tool a detected CLI is: runs Studio's sessions, a Loomwright routed step, listed only, or a plain tool. */
