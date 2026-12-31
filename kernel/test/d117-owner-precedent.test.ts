@@ -135,6 +135,18 @@ describe("the run-file line", () => {
     const text = "- 2026-12-16T21:00:00Z scope re-gate: L9 answered LP-SCOPE: Extend Touches (by agent jr-dev, via studio-manager)\n";
     expect(attributeScopeLines(store, scope(), text).map((l) => l.by)).toEqual([{ role: "agent", agent: "jr-dev", mode: null }]);
   });
+
+  it("with no record of Studio's, reads who chose from every form Loomwright 19.5.3 writes, and \"by owner\" as the owner", () => {
+    const by = (line: string) => attributeScopeLines(store, scope(), `- 2026-12-31T09:00:00Z scope re-gate: L9 ${line}\n`).map((l) => [l.by.role, l.by.agent, l.source])[0];
+    // `--answered-by owner`, another name, and no name at all (scope.sh `_lanes_scope_answer`, main c9acc921).
+    expect(by("owner answered LP-SCOPE: Extend Touches (via cli)")).toEqual(["owner", null, "run_file"]);
+    expect(by("answered LP-SCOPE: Extend Touches (by manager, auto mode, via cli)")).toEqual(["manager", null, "run_file"]);
+    expect(by("answered LP-SCOPE: Extend Touches (via cli)")).toEqual(["outside", null, "run_file"]);
+    // No Loomwright writes the owner this way; read as it says, all the same.
+    expect(by("answered LP-SCOPE: Extend Touches (by owner, via cli)")).toEqual(["owner", null, "run_file"]);
+    // A crew member who is named owner stays one.
+    expect(by("answered LP-SCOPE: Extend Touches (by agent owner, via studio-manager)")).toEqual(["agent", "owner", "run_file"]);
+  });
 });
 
 describe("the RUN_RULINGS fence", () => {
