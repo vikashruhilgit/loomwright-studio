@@ -696,6 +696,8 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
     let removed: Promise<WalletAnswer> | undefined;
     const cleared = await inTurn(async () => {
       const upTo = changes;
+      // Again: one may have begun while this waited for its turn.
+      wallet.lock(true);
       removed = wallet.remove(SAVED.item).then((answer) => {
         // Now the file has nothing.
         if (answer.ok) [filed, filedSites, filedList] = [Math.max(filed, upTo), new Set(), new Set()];
