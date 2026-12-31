@@ -372,6 +372,8 @@ const TOUR: readonly TourStop[] = [
       await page.keyboard.press("Enter");
       await expect(byId(page, SCHEDULES.table)).toBeVisible();
       await page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("button").click();
+      // The list is back only once its `hashchange` has arrived.
+      await expect(selects.first()).toBeFocused();
     },
   },
   {
@@ -656,7 +658,7 @@ const CASES = {
       init: {},
       check: async (page) => {
         await expect(byId(page, SCHEDULES.timeline)).toBeVisible();
-        await expect(byId(page, SCHEDULES.table)).toBeVisible();
+        await expect(byId(page, SCHEDULES.triggers)).toBeVisible();
         await expect(byId(page, SCHEDULES.summary)).toHaveText("5 upcoming · 4 triggers on");
       },
     },

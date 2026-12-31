@@ -619,7 +619,8 @@ test("item 24: the Trigger section's Schedules & triggers button (clock icon) op
   expect(Math.abs(button.x + button.width - (section.x + section.width))).toBeLessThanOrEqual(1);
   await link.click();
   await expect(page.getByTestId("screen-schedules")).toBeVisible();
-  expect(await page.evaluate(() => window.location.hash)).toBe("#/automations/schedule");
+  expect(await page.evaluate(() => window.location.hash)).toBe("#/automations/schedule/5");
+  await expect(page.getByTestId("schedules-detail")).toBeVisible();
 });
 
 test("item 24: every provenance chip sits at its Policy row's right edge, in light and dark; captions stay beside the value", async () => {

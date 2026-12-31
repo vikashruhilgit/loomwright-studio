@@ -51,11 +51,8 @@ export const SCHEDULES_TEST_IDS = {
   detailName: "schedules-detail-name",
   detailNext: "schedules-detail-next",
   history: "schedules-history",
-  filterAll: "schedules-filter-all",
-  filterMissed: "schedules-filter-missed",
   table: "schedules-table",
   fire: "schedules-fire",
-  fireReason: "schedules-fire-reason",
   fireBadge: "schedules-fire-badge",
   fireLink: "schedules-fire-integrations",
   historyEmpty: "schedules-history-empty",
@@ -67,8 +64,6 @@ export const SCHEDULES_TEST_IDS = {
   todayEmpty: "schedules-today-empty",
   laterHeading: "schedules-later-heading",
   allTriggers: "schedules-all-triggers",
-  allFire: "schedules-all-fire",
-  fireTrigger: "schedules-fire-trigger",
   playbookOff: "schedules-playbook-off",
 } as const;
 
