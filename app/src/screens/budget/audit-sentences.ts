@@ -1764,7 +1764,7 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   },
   trigger_removed: (p) => {
     const g = reader(p);
-    return `Trigger${withText(g("trigger_id"), " ")} was removed${withText(g("by"), " by ")}.`;
+    return `Trigger${withText(g("trigger_id"), " ")} was removed${withText(g("by"), " by ")}${withText(g("text"), ": ")}.`;
   },
   trigger_toggled: (p) => {
     const g = reader(p);

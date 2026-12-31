@@ -176,6 +176,8 @@ export const THREAD_EVENT_KINDS: Readonly<Record<string, ThreadEventTie>> = Obje
   agent_status_changed: "agent",
   trigger_registered: "trigger",
   trigger_fired: "trigger",
+  // D322: an agent deleted its own trigger, whose row is gone: said in the chat of the agent whose session did it.
+  trigger_removed: "session",
   draft_output_recorded: "session",
   poll_item_skipped: "playbook",
   poll_item_queued: "playbook",
@@ -431,6 +433,10 @@ function eventItemOf(row: ThreadEventRow): ThreadEventItem {
       if (row.kind === "agent_chain_stopped") {
         const requests = isId(p.limit) ? `${p.limit} ${p.limit === 1 ? "request" : "requests"} between agents in a row` : "too many requests between agents in a row";
         return card(`Studio stopped ${isText(p.agent) ? shown(p.agent) : "an agent"}: ${requests}${p.own === true ? ", the most you allow," : ","} with no word from you`, { session_id: row.session_id, agent_id: isText(p.agent) ? p.agent : null });
+      }
+      if (row.kind === "trigger_removed") {
+        const what = isText(p.text) ? `: ${shown(p.text)}` : "";
+        return card(`${isText(p.owning_agent) ? shown(p.owning_agent) : "The agent"} deleted its trigger${isId(p.trigger_id) ? ` ${p.trigger_id}` : ""}${what}`, { trigger_id: isId(p.trigger_id) ? p.trigger_id : null });
       }
       const to = isText(p.to) ? p.to : "";
       if (to === "running") return card(`${session} started`, { session_id: row.session_id });

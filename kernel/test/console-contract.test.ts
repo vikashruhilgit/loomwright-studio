@@ -134,6 +134,8 @@ const EXPECTED_ROUTES: readonly ContractEntry[] = [
   { method: "GET", path: "/triggers", origin: "triggers" },
   { method: "POST", path: "/triggers/:id/on", origin: "triggers" },
   { method: "POST", path: "/triggers/:id/off", origin: "triggers" },
+  { method: "POST", path: "/triggers/:id/remove", origin: "d322" },
+  { method: "POST", path: "/wakeups/:id/cancel", origin: "d322" },
   { method: "GET", path: "/playbooks", origin: "playbooks" },
   { method: "GET", path: "/playbooks/:ref", origin: "playbooks" },
   { method: "POST", path: "/playbooks/:id/set", origin: "playbooks" },
