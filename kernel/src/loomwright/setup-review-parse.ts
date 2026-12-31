@@ -42,7 +42,8 @@ export interface SetupReview {
   /** Whether an approved list exists (`present`, `absent`, ...). `absent`: the check is off and runs work as before. */
   readonly approved_file: string | null;
   readonly changes: readonly SetupChange[];
-  readonly counts: { readonly changes: number; readonly cannot_approve: number; readonly first_approval: number };
+  /** `via_git`: the project's files that came through its own merged pull requests, so they need no yes. */
+  readonly counts: { readonly changes: number; readonly cannot_approve: number; readonly first_approval: number; readonly via_git: number };
   /** What Loomwright could not read. */
   readonly unreadable: readonly { readonly kind: string; readonly name: string; readonly why: string }[];
   readonly read_at: string;
@@ -74,6 +75,8 @@ export type ParsedReview = Omit<SetupReview, "read_at" | "took_ms">;
 export interface SetupReviewRead<R = ParsedReview> {
   readonly review: R;
   readonly lines: readonly SetupLines[];
+  /** The repository's key. Loomwright keeps one approval of the tracked setup for every copy of a repository. */
+  readonly repo_key?: string | null;
 }
 
 type Raw = Readonly<Record<string, unknown>>;
@@ -107,7 +110,7 @@ const count = (v: unknown): number => {
 /** An answer with no reading in it. */
 export function noReview(state: "unreadable" | "not_supported", reason: SetupReviewProblem | null): SetupReviewRead {
   return {
-    review: { state, reason, review_id: null, can_approve: false, approved_file: null, changes: [], counts: { changes: 0, cannot_approve: 0, first_approval: 0 }, unreadable: [] },
+    review: { state, reason, review_id: null, can_approve: false, approved_file: null, changes: [], counts: { changes: 0, cannot_approve: 0, first_approval: 0, via_git: 0 }, unreadable: [] },
     lines: [],
   };
 }
@@ -168,7 +171,7 @@ function readDocument(code: number | null, doc: Raw): SetupReviewRead {
   must(code === (status === "unreadable" ? 1 : 0));
   const parsed = list(doc.changes).map(changeOf);
   const rawCounts = record(doc.counts);
-  const counts = { changes: count(rawCounts.changes), cannot_approve: count(rawCounts.cannot_approve), first_approval: count(rawCounts.first_approval) };
+  const counts = { changes: count(rawCounts.changes), cannot_approve: count(rawCounts.cannot_approve), first_approval: count(rawCounts.first_approval), via_git: rawCounts.via_git === undefined ? 0 : count(rawCounts.via_git) };
   must(counts.changes === parsed.length);
   const unreadable = list(doc.unreadable).map((v) => {
     const u = record(v);
@@ -179,11 +182,12 @@ function readDocument(code: number | null, doc: Raw): SetupReviewRead {
   const canApprove = flag(doc.can_approve);
   const base = { approved_file: text(doc.approved_file), changes: parsed.map((p) => p.change), counts, unreadable };
   const lines = parsed.map((p) => p.lines);
+  const repo_key = doc.repo_key === undefined ? null : textOrNull(doc.repo_key);
   if (status === "unreadable") return { review: { state: "unreadable", reason: "loomwright", review_id: null, can_approve: false, ...base }, lines };
   if (doc.lines === "in_session") return { review: { state: "unreadable", reason: "in_session", review_id: null, can_approve: false, ...base }, lines };
   must(doc.lines === "shown" && reviewId !== null && /^[0-9a-f]{64}$/.test(reviewId));
   must((parsed.length > 0) === (status === "changes"));
-  return { review: { state: status as "none" | "changes", reason: null, review_id: reviewId, can_approve: canApprove, ...base }, lines };
+  return { review: { state: status as "none" | "changes", reason: null, review_id: reviewId, can_approve: canApprove, ...base }, lines, repo_key };
 }
 
 /** Why Loomwright approved nothing, in its own words (`docs/result-schemas/config-integrity.md`, "The approval document"). */
@@ -192,9 +196,9 @@ export type SetupRefusal = (typeof REFUSALS)[number];
 
 /**
  * How one approve ended. `recorded`: Loomwright wrote it, or had it already; `left` counts what it can't approve as it
- * stands. `refused`: nothing was written. `unknown`: no answer that keeps its contract, so only a new read can tell.
+ * stands, and `repo` is the repository it was recorded for, with all its copies. `refused`: nothing was written. `unknown`: no answer that keeps its contract, so only a new read can tell.
  */
-export type SetupApproval = { readonly outcome: "recorded"; readonly left: number } | { readonly outcome: "refused"; readonly why: SetupRefusal } | { readonly outcome: "unknown" };
+export type SetupApproval = { readonly outcome: "recorded"; readonly left: number; readonly repo?: string } | { readonly outcome: "refused"; readonly why: SetupRefusal } | { readonly outcome: "unknown" };
 
 /** One finished `approve … --expect <reviewId>`: its exit `code` and stdout. Never throws. */
 export function parseSetupApproval(code: number | null, stdout: string, reviewId: string): SetupApproval {
@@ -207,7 +211,7 @@ export function parseSetupApproval(code: number | null, stdout: string, reviewId
       return { outcome: "refused", why: REFUSALS.find((w) => w === doc.why) ?? "failed" };
     }
     must((doc.status === "approved" || doc.status === "unchanged") && code === 0 && doc.review_id === reviewId);
-    return { outcome: "recorded", left };
+    return { outcome: "recorded", left, ...(typeof doc.repo_key === "string" ? { repo: doc.repo_key } : {}) };
   } catch {
     return { outcome: "unknown" };
   }

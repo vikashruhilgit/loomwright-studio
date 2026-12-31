@@ -13,7 +13,13 @@
 //                                             card. {outcome, why?, card}. Takes as long as Loomwright takes to check it.
 //   POST /loomwright/setup-cards/:id/later    no body: Not now. The card stays.
 //
-// The three on a card are the app's alone, as the lines are. Every POST is refused to a kernel-started session (`isSetupReviewAsk`, `403 session_refused`), before the body is read
+//   GET  /loomwright/approved-setup           D317: whether anything is approved, what waits for a first yes, each saved
+//                                             project's standing, the press under way and the past approvals. Reads no setup.
+//   POST /loomwright/approved-setup/open      body {workspace_id: number | null}: read one place, this Mac (null) first
+//   POST /loomwright/approved-setup/approve   body {places: [{workspace_id, review_id}]}: the owner's one press. 202 with the
+//                                             view: it goes on in the kernel, and the view says how each place ended
+//
+// The three on a card and all three of the approved setup are the app's alone, as the lines are. Every POST is refused to a kernel-started session (`isSetupReviewAsk`, `403 session_refused`), before the body is read
 // by the API server and again here. The `studio` CLI loads this part, so it imports only CLI-safe leaves.
 import type { ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
 import { setupChangeWaits, setupReviewsOf } from "../loomwright/setup-review.js";
@@ -21,6 +27,8 @@ import type { SetupReviews, SetupTarget } from "../loomwright/setup-review.js";
 import { approvalView, getApproval } from "../approvals/store.js";
 import { approveSetupCard, leaveSetupCard, openSetupCard } from "../loomwright/setup-card.js";
 import type { SetupCardError } from "../loomwright/setup-card.js";
+import { approvePlaces, approvedSetupView, openPlace } from "../loomwright/setup-first.js";
+import type { PlaceShown, SetupFirstError } from "../loomwright/setup-first.js";
 import type { ConsolePart } from "./types.js";
 import { words } from "../host/words.js";
 
@@ -28,7 +36,7 @@ const UNAVAILABLE: ContributedRouteResponse = { status: 503, body: { error: "coc
 
 /** Whether `method path` asks for a read of the setup or its lines, or presses a setup card: refused to a marked session by the API server. */
 export function isSetupReviewAsk(method: string | undefined, path: string): boolean {
-  return method === "POST" && (path === "/loomwright/setup-review/read" || path === "/loomwright/setup-review/lines" || path.startsWith("/loomwright/setup-cards/"));
+  return method === "POST" && (path === "/loomwright/setup-review/read" || path === "/loomwright/setup-review/lines" || path.startsWith("/loomwright/setup-cards/") || path.startsWith("/loomwright/approved-setup/"));
 }
 
 const refused = (message: string): ContributedRouteResponse => ({ status: 403, body: { error: "session_refused", message } });
@@ -102,6 +110,46 @@ function cardRoute(keys: readonly string[], press: CardPress): (req: Contributed
   };
 }
 
+const FIRST_WORDS: Readonly<Record<SetupFirstError, readonly [status: number, message: string]>> = Object.freeze({
+  unavailable: [503, "Studio can't approve a setup here."],
+  no_such_project: [404, "That project isn't saved in Studio."],
+  shared_first: [409, "Read what the projects share first."],
+  not_shown: [409, "Something changed since this was read, so nothing was approved. Look at it again."],
+  busy: [409, "An approval is already being recorded."],
+});
+
+const isPlaceId = (v: unknown): v is number | null => v === null || (Number.isSafeInteger(v) && (v as number) > 0);
+const onlyKeys = (v: unknown, keys: readonly string[]): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v) && Object.keys(v).length === keys.length && keys.every((k) => Object.hasOwn(v, k));
+
+/** One of the approved setup's routes, for the app only. `take` answers a refusal, or the status and body. */
+function approvedRoute(take: (req: ContributedRouteRequest, reviews: SetupReviews) => SetupFirstError | "invalid" | ContributedRouteResponse | Promise<SetupFirstError | "invalid" | ContributedRouteResponse>): (req: ContributedRouteRequest) => Promise<ContributedRouteResponse> {
+  return async (req) => {
+    if (req.caller?.client !== "app") return refused("Only the owner in the Studio app sees and answers the approved setup.");
+    const reviews = setupReviewsOf(req.store);
+    if (reviews === undefined) return UNAVAILABLE;
+    const answer = await take(req, reviews);
+    if (typeof answer !== "string") return answer;
+    if (answer === "invalid") return { status: 400, body: { error: "invalid_body", message: "That isn't what this takes." } };
+    const [status, message] = FIRST_WORDS[answer];
+    return { status, body: { error: answer, message } };
+  };
+}
+
+const openFirst = approvedRoute(async (req) => {
+  if (!onlyKeys(req.body, ["workspace_id"]) || !isPlaceId(req.body.workspace_id)) return "invalid";
+  const opened = await openPlace({ store: req.store, now: req.now }, req.body.workspace_id);
+  if (!opened.ok) return opened.error;
+  const { ok: _ok, ...body } = opened;
+  return { status: 200, body };
+});
+
+const approveFirst = approvedRoute((req, reviews) => {
+  const places = onlyKeys(req.body, ["places"]) ? req.body.places : undefined;
+  if (!Array.isArray(places) || places.length === 0 || !places.every((p) => onlyKeys(p, ["workspace_id", "review_id"]) && isPlaceId(p.workspace_id) && typeof p.review_id === "string")) return "invalid";
+  const pressed = approvePlaces({ store: req.store, now: req.now }, places as PlaceShown[]);
+  return pressed.ok ? { status: 202, body: { ...approvedSetupView(req.store, reviews) } } : pressed.error;
+});
+
 export const setupReviewPart: ConsolePart = Object.freeze({
   name: "setup-review",
   tools: Object.freeze([]),
@@ -112,6 +160,9 @@ export const setupReviewPart: ConsolePart = Object.freeze({
     { method: "POST", path: "/loomwright/setup-cards/:id/open", handler: cardRoute([], openSetupCard) },
     { method: "POST", path: "/loomwright/setup-cards/:id/approve", handler: cardRoute(["review_id"], (deps, id, body) => approveSetupCard(deps, id, body.review_id as string)) },
     { method: "POST", path: "/loomwright/setup-cards/:id/later", handler: cardRoute([], async (deps, id) => leaveSetupCard(deps, id)) },
+    { method: "GET", path: "/loomwright/approved-setup", handler: approvedRoute((req, reviews) => ({ status: 200, body: { ...approvedSetupView(req.store, reviews) } })) },
+    { method: "POST", path: "/loomwright/approved-setup/open", handler: openFirst },
+    { method: "POST", path: "/loomwright/approved-setup/approve", handler: approveFirst },
   ] as const),
   handlers: Object.freeze({}),
 });

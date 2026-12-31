@@ -12,7 +12,7 @@ import type { ApiResult, HealthFreshness, HealthHoldRun, HealthKillRecord, Healt
 import { DISK_HASH, DISK_TEST_IDS } from "./disk-model";
 import { About } from "./About";
 import { AboutToggle, DialCard, OldLine, Stat } from "./Cards";
-import { Groups } from "./Groups";
+import { Groups, useGroups } from "./Groups";
 import { HoldControls, Optimise, RecentKills } from "./HealthActions";
 import { Gauge } from "./Gauge";
 import { PcMachine } from "./PcMachine";
@@ -299,6 +299,21 @@ export interface HealthScreenProps {
   readonly pollMs?: number;
 }
 
+type HealthRead = ReturnType<typeof useHealthRead>;
+function Body({ api, reading, kills, holds, home, refreshed, refetch, old }: Pick<HealthRead, "kills" | "holds" | "refetch"> & { readonly api: StudioBridge; readonly reading: HealthReading; readonly home: string | undefined; readonly refreshed: number; readonly old: string | null }) {
+  const list = useGroups(api, reading, refreshed);
+  return (
+    <div className="health-body">
+      <Machine api={api} reading={reading} home={home} old={old} />
+      <Groups api={api} reading={reading} home={home} onAsked={refetch} list={list} />
+      <PauseAndHold api={api} reading={reading} holds={holds} home={home} onDone={refetch} />
+      <RecentKills kills={kills} />
+      <Optimise api={api} processes={list.processes} home={home} />
+      <About label="About these numbers">{HONEST_LIMITS}</About>
+    </div>
+  );
+}
+
 export function HealthScreen({ api, pollMs }: HealthScreenProps) {
   const { reading, freshness, kills, holds, problem, busy, readAt, refetch } = useHealthRead(api, pollMs);
   const home = useHomeDir(api);
@@ -322,14 +337,7 @@ export function HealthScreen({ api, pollMs }: HealthScreenProps) {
       {problem === undefined ? null : <ProblemLine problem={problem} held={reading !== undefined} />}
       {reading === undefined && busy && problem === undefined ? <LargeLoader text="Reading the machine…" testId="health-loading" onRetry={refetch} /> : null}
       {reading === undefined ? null : (
-        <div className="health-body">
-          <Machine api={api} reading={reading} home={home} old={oldAge(freshness, problem !== undefined, problem === undefined ? 0 : (Date.now() - readAt) / 1000)} />
-          <Groups api={api} reading={reading} home={home} onAsked={refetch} refreshed={refreshed} />
-          <PauseAndHold api={api} reading={reading} holds={holds} home={home} onDone={refetch} />
-          <RecentKills kills={kills} />
-          <Optimise api={api} reading={reading} home={home} />
-          <About label="About these numbers">{HONEST_LIMITS}</About>
-        </div>
+        <Body api={api} reading={reading} kills={kills} holds={holds} home={home} refreshed={refreshed} refetch={refetch} old={oldAge(freshness, problem !== undefined, problem === undefined ? 0 : (Date.now() - readAt) / 1000)} />
       )}
     </div>
   );
