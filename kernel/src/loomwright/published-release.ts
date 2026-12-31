@@ -3,7 +3,8 @@
 // Loomwright is published by its `main` branch on GitHub. So a commit counts when it is on that branch there, and its
 // files name the version. What is read is GitHub's own copy, never the one that Claude Code keeps on this computer.
 //
-// One fetch into an empty bare repository of its own, removed afterwards: a constant address, https only, no prompt, a
+// One fetch into an empty bare repository of its own, removed afterwards, in the part of the data folder that no session
+// can write (`config`; never `loomwright-state`, which is shared with the sessions' user): a constant address, https only, no prompt, a
 // time limit, and none of the owner's git settings, since one of those can point an address somewhere else. The files are
 // hashed from git's objects and nothing is written out, so nothing of them can run.
 //
@@ -17,6 +18,8 @@ import { join } from "node:path";
 export const LOOMWRIGHT_URL = "https://github.com/vikashruhilgit/loomwright.git";
 /** The plugin's folder in that repository, as its marketplace names it. */
 export const LOOMWRIGHT_FOLDER = "loomwright";
+/** Where the fetch goes, under the data dir. */
+export const PUBLISHED_DIR = join("config", "loomwright-published");
 /** How far back on `main` the version may be. */
 const DEPTH = 50;
 export const FETCH_TIMEOUT_MS = 90_000;
@@ -96,7 +99,7 @@ function sweep(root: string): void {
 
 export const publishedHash: PublishedHash = async ({ dataDir, commit, version, url = LOOMWRIGHT_URL, allowProtocol, fetchTimeoutMs = FETCH_TIMEOUT_MS }) => {
   if (!COMMIT_ID.test(commit)) throw new Error("no_commit");
-  const root = join(dataDir, "loomwright-state");
+  const root = join(dataDir, PUBLISHED_DIR);
   mkdirSync(root, { recursive: true, mode: 0o700 });
   sweep(root);
   const dir = mkdtempSync(join(root, "published-"));

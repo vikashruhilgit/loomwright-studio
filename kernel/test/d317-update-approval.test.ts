@@ -2,7 +2,7 @@
 // the published version is read by the real git from a made-up repository in a throwaway folder. Nothing leaves this computer.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import type { AddressInfo, Socket } from "node:net";
 import { tmpdir } from "node:os";
@@ -10,11 +10,12 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { startPluginUpdate, resetPluginUpdateForTests } from "../src/loomwright/plugin-update.js";
 import type { PluginUpdateDeps, UpdateStartedBy } from "../src/loomwright/plugin-update.js";
-import { LOOMWRIGHT_URL, publishedHash } from "../src/loomwright/published-release.js";
+import { LOOMWRIGHT_URL, PUBLISHED_DIR, publishedHash } from "../src/loomwright/published-release.js";
 import { pastApprovals } from "../src/loomwright/setup-first.js";
 import { APPROVED_SETUP_FILE, registerSetupReviews } from "../src/loomwright/setup-review.js";
 import { approveUpdate } from "../src/loomwright/update-approval.js";
 import type { UpdateYesDeps } from "../src/loomwright/update-approval.js";
+import { PROTECTED_DATA_DIRS } from "../src/sessions/policy.js";
 import { Store } from "../src/store/store.js";
 
 const ID = "b".repeat(64);
@@ -189,20 +190,28 @@ describe("the published version", () => {
     const h = (t: string): string => createHash("sha256").update(t).digest("hex");
     const lines = [`${h('{"version":"19.6.0"}')}  .claude-plugin/plugin.json\n`, `${h("two\n")}  b/é.md\n`, `${h("one\n")}  B.md\n`].sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
     expect(await hash(sha)).toBe(h(lines.join("")));
-    expect(readdirSync(join(store.dataDir, "loomwright-state"))).toEqual([]);
+    expect(readdirSync(join(store.dataDir, PUBLISHED_DIR))).toEqual([]);
+  });
+
+  it("is fetched into a folder that no session can write", () => {
+    const [top] = PUBLISHED_DIR.split("/") as [string];
+    expect(PROTECTED_DATA_DIRS).toContain(top);
+    const shared = /^SHARED="([^"]+)"$/m.exec(readFileSync(new URL("../../windows/linux/files/opt/studio/views", import.meta.url), "utf8"))?.[1]?.split(" ");
+    expect(shared).toContain("loomwright-state");
+    expect(shared).not.toContain(top);
   });
 
   it("ends the whole fetch at the time limit, and clears what a stopped kernel left", async () => {
     const open = new Set<Socket>();
     const server = createServer((s) => void (open.add(s), s.resume(), s.on("close", () => open.delete(s)), s.on("error", () => undefined)));
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-    const old = join(store.dataDir, "loomwright-state", "published-old");
+    const old = join(store.dataDir, PUBLISHED_DIR, "published-old");
     mkdirSync(old, { recursive: true });
     utimesSync(old, 1, 1);
     const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/x.git`;
     await expect(publishedHash({ dataDir: store.dataDir, commit: COMMIT, version: "19.6.0", url, allowProtocol: "http", fetchTimeoutMs: 1_500 })).rejects.toThrow("git_failed");
     await vi.waitFor(() => expect(open.size).toBe(0), 5_000);
-    expect(readdirSync(join(store.dataDir, "loomwright-state"))).toEqual([]);
+    expect(readdirSync(join(store.dataDir, PUBLISHED_DIR))).toEqual([]);
     await new Promise((r) => server.close(r));
   });
 
@@ -217,6 +226,6 @@ describe("the published version", () => {
     await expect(hash(side)).rejects.toThrow();
     symlinkSync("B.md", join(repo, "loomwright", "link"));
     await expect(hash(commit())).rejects.toThrow("not_plain_files");
-    expect(readdirSync(join(store.dataDir, "loomwright-state"))).toEqual([]);
+    expect(readdirSync(join(store.dataDir, PUBLISHED_DIR))).toEqual([]);
   });
 });
