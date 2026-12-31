@@ -44,6 +44,7 @@ import type {
   ThreadRenameResponse,
   ThreadStartFreshResponse,
   ThreadSummarizeResponse,
+  TokenLimitsResponse,
   TriggerFiresResponse,
   ProjectCopiesResponse,
 } from "../src/api/contract";
@@ -214,6 +215,7 @@ const DEFAULT_ROUTES: Partial<Record<RouteKey, FixtureRoute>> = {
     body: { path: query.path ?? "", content: "", content_hash: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" } satisfies MemoryFileResponse,
   }),
   "GET /budget/usage": () => ({ status: 200, body: { rows: [], limits: [], cap_state: [] } satisfies BudgetUsageResponse }),
+  "GET /budget/limits": () => ({ status: 200, body: { limits: [], notices: [], suggestion: null } satisfies TokenLimitsResponse }),
   "GET /audit": () => ({ status: 200, body: { events: [], next_before: null } satisfies AuditResponse }),
   "GET /connectors/github/app/upgrade": () => ({ status: 200, body: { url: null } satisfies GitHubAppUpgradeResponse }),
   "GET /repos/policy": () => ({ status: 200, body: { repos: [] } satisfies RepoPoliciesResponse }),
