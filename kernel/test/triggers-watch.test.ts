@@ -389,6 +389,7 @@ describe("a web page changes", () => {
     page = shows(["Sign in"], box);
     expect(await look(other.trigger)).toMatchObject({ result: "source_error" });
     expect(watch(other.trigger)?.found).toContain("little beside a sign-in");
+    expect(notices().map((n) => n.title)).toEqual(["Check what “Club” watches"]);
     // It is watched as it is: it may be a small page with a box on it.
     expect(await look(other.trigger)).toMatchObject({ result: "nothing_new" });
     page = shows(["Sign in", "Open today"], box);

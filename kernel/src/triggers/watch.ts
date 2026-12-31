@@ -240,7 +240,7 @@ export function settleWatch(store: Store, id: number, spec: WatchPollSpec, settl
   let told = problem !== undefined && before?.told === 1 && before.problem === problem.code;
   let notificationId: number | undefined;
   if (problem !== undefined && !told && (problem.lasts || looks >= LOOKS_BEFORE_TELLING)) {
-    notificationId = tell(problem.code, `Can't look for “${name()}”`, `This playbook starts when ${source.words(store, spec).waits}. ${problem.says} Its page in Playbooks shows the last look.`);
+    notificationId = tell(problem.code, looked.state === undefined ? `Can't look for “${name()}”` : `Check what “${name()}” watches`, `This playbook starts when ${source.words(store, spec).waits}. ${problem.says} Its page in Playbooks shows the last look.`);
     told = notificationId !== undefined;
   }
   for (const { item, says } of givenUp) tell(`gave-up:${item.revision}`, `“${name()}” didn't get through`, `${says} Its page in Playbooks shows the runs.`);
