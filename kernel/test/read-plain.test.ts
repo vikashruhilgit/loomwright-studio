@@ -37,6 +37,7 @@ it("is how everything about runs is read", () => {
   const src = fileURLToPath(new URL("../src/", import.meta.url));
   const plain = ["loomwright", "automate"]
     .flatMap((d) => readdirSync(join(src, d), { recursive: true, encoding: "utf8" }).map((f) => join(d, f)))
+    .concat(["sessions/run-steps.ts", "sessions/relay-carded.ts", "sessions/lane-answer-relay.ts", "gui/paused-runs.ts"])
     .filter((f) => f.endsWith(".ts") && /(?<![\w.])(readFileSync|openSync)\([^)]*(, "(utf8|r)"|\)\))/.test(readFileSync(join(src, f), "utf8")));
   expect(plain.filter((f) => !others.includes(f))).toEqual([]);
 });

@@ -19,7 +19,7 @@
 // can, it sends the answer itself through the owner's lane path (`../loomwright/lane-card.ts` `sendRelayedCardAnswer`),
 // so Loomwright gets Studio's `--via` and `--answered-by` for that decider, never the session's own flags.
 
-import { readFileSync } from "node:fs";
+import { readRunText } from "../fence/read-plain.js";
 import { basename, join, resolve } from "node:path";
 import { answeredByName, managerAutoMode } from "../approvals/provenance.js";
 import type { AnsweredBy } from "../approvals/provenance.js";
@@ -145,7 +145,7 @@ export function relaysOptoutQuestion(store: Store, relay: Pick<LaneAnswerRelay, 
     const checkout = store.prepare<[number], string>("SELECT checkout FROM lane_runs WHERE id = ?").pluck().get(relay.target.lane_run);
     if (typeof checkout !== "string") return false;
     const file = join(lanesRootOf(checkout, relay.target.parent_run_id), relay.target.lane, ".supervisor", "inbox", "questions", `${relay.call.id}.json`);
-    const doc = JSON.parse(readFileSync(file, "utf8")) as { questions?: unknown };
+    const doc = JSON.parse(readRunText(file)) as { questions?: unknown };
     return Array.isArray(doc.questions) && doc.questions.some((q) => typeof q === "object" && q !== null && isOptoutGate((q as { header?: unknown }).header as string | undefined));
   } catch {
     return false;

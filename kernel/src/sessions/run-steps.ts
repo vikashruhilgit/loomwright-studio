@@ -41,8 +41,9 @@
 // `WAKE_NOTE_LINE_MAX` and wrapped as data (`stepWakeNote`). And a wave-build Loomwright refused because another kernel
 // step of the run holds its lock settles `duplicate` with no wake: that other step's end reports the build.
 
+import { openRunFile, readRunText } from "../fence/read-plain.js";
 import { randomBytes } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, fstatSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readSync, fstatSync } from "node:fs";
 import { join } from "node:path";
 import { isKillSwitchEngaged } from "../api/kill-switch.js";
 import { runLaunchOf } from "../automate/run-sessions.js";
@@ -241,7 +242,7 @@ export function runStepsOfSession(store: Store, sessionId: number): { readonly s
 export function lastOutputLine(path: string, max = 300): string | null {
   let fd: number | undefined;
   try {
-    fd = openSync(path, "r");
+    fd = openRunFile(path);
     const size = fstatSync(fd).size;
     const len = Math.min(size, 8192);
     const buf = Buffer.alloc(len);
@@ -257,7 +258,7 @@ export function lastOutputLine(path: string, max = 300): string | null {
 
 function readExit(path: string): number | undefined {
   try {
-    const t = readFileSync(path, "utf8").trim();
+    const t = readRunText(path).trim();
     return /^\d{1,3}$/.test(t) ? Number(t) : undefined;
   } catch {
     return undefined;
@@ -492,7 +493,7 @@ const LANE_EVENT_LINES: readonly RegExp[] = Object.freeze([/^lane-wait: state L\
 function onlyLaneEvents(output: string): boolean {
   let text: string;
   try {
-    text = readFileSync(output, "utf8").slice(-65_536);
+    text = readRunText(output).slice(-65_536);
   } catch {
     return false;
   }
