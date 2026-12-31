@@ -17,7 +17,9 @@ import type { WalletAnswer, WalletHelper, WalletRefusal } from "../wallet/helper
 import type { StudioBrowser } from "./browser";
 import { hostOf, sameCookie } from "./cookie-jar";
 import type { CookieJar, JarCookie } from "./cookie-jar";
+import type { NeverAsk } from "./never-ask";
 import type { Led, OwnerBrowser, TabStore } from "./owner-browser";
+import { nameAt } from "./sign-in-hint";
 
 /** The locked file's name. It holds every kept cookie, so nobody sees from outside which sites there are. */
 const SAVED = Object.freeze({ item: "signed-in" });
@@ -92,6 +94,12 @@ export interface SignedInSites {
   mayFollow(from: string, to: string, byLink: boolean): boolean;
   /** The owner says "I'm signed in" in this ordinary tab. Its site moves to the kept store with all its tabs, and is saved. `host`: the one the owner was shown when they said it. */
   keep(tab: number, host?: string): Promise<KeepAnswer>;
+  /** Whether Studio may ask by itself if the owner wants to stay signed in at this address (D325). Asks nobody. While they are locked it can't know that the site is already kept. */
+  mayAsk(address: string): Promise<boolean>;
+  /** The owner says whether Studio asks about the site of this ordinary tab. False if that didn't work, or holds only until Studio quits. */
+  ask(tab: number, host: string, again: boolean): Promise<boolean>;
+  /** The hosts in ordinary tabs where Studio never asks, as far as it is known by now. "unreadable": it asks nowhere. */
+  neverHere(): readonly string[] | "unreadable";
   /** Saves again after an answer without `saved`. */
   saveAgain(name: string): Promise<"saved" | "not-saved" | "locked">;
   /** Shows a listed site: its tab if it has one, else a new one. False when there is no room for one. */
@@ -131,6 +139,8 @@ export interface SignedInOptions {
   /** The one that reads public pages for Wright. */
   readonly publicBrowser: Pick<StudioBrowser, "clearProfile">;
   readonly wallet: Pick<WalletHelper, "state" | "seal" | "open" | "lock" | "remove">;
+  /** Where Studio never asks. Missing: it never asks by itself. */
+  readonly never?: NeverAsk;
   /** Whether this Studio offers it at all. Off, nothing is ever opened, kept or saved. */
   readonly on: boolean;
   readonly idleMs?: number;
@@ -145,8 +155,6 @@ const DONE = Object.freeze({ ok: true } as const);
 const no = (why: WalletRefusal) => ({ ok: false, why }) as const;
 
 const ownerOf = (cookie: JarCookie): string => siteOf(hostOf(cookie));
-/** As the owner is shown it. */
-const nameAt = (address: string): string | undefined => URL.parse(address)?.hostname.replace(/^www\./, "");
 const entryOf = ({ site, since }: Pick<KeptSite, "site" | "since">): string => `${site} ${since}`;
 const plain = (address: string): string => {
   const url = new URL(address);
@@ -203,7 +211,7 @@ function limited<T>(work: Promise<T>, tooLate = (): void => undefined): Promise<
   });
 }
 
-export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idleMs = IDLE_MS, saveMs = SAVE_MS, againMs = AGAIN_MS }: SignedInOptions): SignedInSites {
+export function createSignedInSites({ tabs, jars, publicBrowser, wallet, never, on, idleMs = IDLE_MS, saveMs = SAVE_MS, againMs = AGAIN_MS }: SignedInOptions): SignedInSites {
   let open = false;
   /** Something may be in the store. */
   let filled = false;
@@ -222,6 +230,8 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
   /** Goes up when everything is signed out: what was read before that is not to be written. */
   let voided = 0;
   let writing = false;
+  /** Something was saved when the helper last answered. */
+  let hadSaved = false;
   let unlocking: Promise<WalletAnswer> | undefined;
   let locking: Promise<void> = Promise.resolve();
   let touched = 0;
@@ -446,8 +456,42 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
 
   async function look(): Promise<{ readonly ready: boolean; readonly saved: boolean }> {
     if (!on) return { ready: false, saved: false };
-    const { ready, items } = await wallet.state();
-    return { ready, saved: items.includes(SAVED.item) };
+    let state = await wallet.state();
+    if (!state.ready && state.why === "failed") state = await wallet.state();
+    // A call that failed doesn't say that nothing is saved.
+    if (!state.ready && state.why === "failed" && state.items.length === 0) return { ready: false, saved: hadSaved };
+    hadSaved = state.items.includes(SAVED.item);
+    return { ready: state.ready, saved: hadSaved };
+  }
+
+  async function mayAsk(address: string): Promise<boolean> {
+    const site = siteAt(address);
+    if (!on || never === undefined || site === undefined || listed.some((one) => one.site === site)) return false;
+    return !(await never.has(site)) && (await look()).ready;
+  }
+  async function ask(tab: number, host: string, again: boolean): Promise<boolean> {
+    const address = addressOf(tab) ?? "";
+    const site = siteAt(address);
+    if (!on || never === undefined || site === undefined || nameAt(address) !== host) return false;
+    // A list that can't be read is given up when the owner says so, and only then.
+    const done = again ? (never.known() === "unreadable" ? never.clear() : never.remove(site)) : never.add(site);
+    return limited(done).catch(() => false);
+  }
+  let readsNever = false;
+  /** Waits for nothing: the key store may be asking the owner, and the window needs the rest of the answer. */
+  function neverHere(): readonly string[] | "unreadable" {
+    const hosts = on && never !== undefined ? tabs.tabs("own").flatMap(({ address }) => {
+      const [name, site] = [nameAt(address), siteAt(address)];
+      return name === undefined || site === undefined ? [] : [{ name, site }];
+    }) : [];
+    if (never === undefined || hosts.length === 0) return [];
+    const list = never.known();
+    if (list === undefined) {
+      if (!readsNever) void never.read().then(tell, () => undefined).finally(() => (readsNever = false));
+      readsNever = true;
+      return [];
+    }
+    return list === "unreadable" ? list : [...new Set(hosts.filter(({ site }) => list.has(site)).map(({ name }) => name))];
   }
 
   /** Where these sites may have stored something. `all` is false when Studio doesn't know every place. */
@@ -582,6 +626,8 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
       return undefined;
     });
     if (why !== undefined) return refused(why);
+    // The owner's later word.
+    void never?.remove(site);
     tell();
     // What the site has there is signed in as well. A tab that stayed can bring it back.
     const cleared = await clearOut("own", ordinaryOf({ site, through })).catch(() => false);
@@ -715,6 +761,10 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
         }),
         limited(jars.own.empty()).then(() => tabs.emptied("own")),
         limited(publicBrowser.clearProfile()),
+        // It tells where the owner has accounts.
+        limited(never?.clear() ?? Promise.resolve(true)).then((done) => {
+          if (!done) throw new Error("left");
+        }),
       ]);
     });
     const gone = await removed;
@@ -736,6 +786,9 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
       return listed.some((one) => (one.site === here || one.through.includes(here)) && (one.site === there || (!byLink && one.asks.includes(there))));
     },
     keep,
+    mayAsk,
+    ask,
+    neverHere,
     saveAgain,
     open: (name) => {
       const one = listed.find((site) => site.name === name);

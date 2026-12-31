@@ -6174,6 +6174,10 @@ export interface OwnTab {
   readonly kept?: true;
   /** How large its page is drawn, in percent. Missing at 100. */
   readonly zoom?: number;
+  /** The owner may just have signed in here: Studio asks whether they want to stay signed in to this host (D325). A guess, and one that a page can bring about for itself. */
+  readonly offer?: string;
+  /** For the open tab: it has been on another site since it came to this one, so its sign-in may have gone through that. Told only where staying signed in is offered. */
+  readonly through?: true;
 }
 export interface OwnTabsState {
   readonly tabs: readonly OwnTab[];
@@ -6188,7 +6192,7 @@ export interface OwnTabsState {
 }
 export type OwnTabsAction =
   | { readonly do: "new" | "wright" }
-  | { readonly do: "pick" | "close" | "back" | "forward" | "reload" | "stop" | "dismiss" | "corner" | "corner-end" | "corner-mute"; readonly tab: number }
+  | { readonly do: "pick" | "close" | "back" | "forward" | "reload" | "stop" | "dismiss" | "not-now" | "corner" | "corner-end" | "corner-mute"; readonly tab: number }
   /** `words`: an address, or words to search for. */
   | { readonly do: "open"; readonly tab: number; readonly words: string }
   /** One step larger or smaller, or back to 100%. For this tab alone (D314). */
@@ -6289,10 +6293,12 @@ export interface KeptTabsState extends KeptTabsLock {
   readonly saved: boolean;
   /** None while locked. */
   readonly sites: readonly KeptSite[];
+  /** The hosts in the owner's ordinary tabs where Studio doesn't ask, because they said "Never for this site". None while saved sign-ins are locked. "unreadable": that list can't be read, so Studio asks nowhere. */
+  readonly never?: readonly string[] | "unreadable";
 }
 export type KeptTabsAction =
   /** `host`: the site's name as the owner saw it when they pressed. */
-  | { readonly do: "keep"; readonly tab: number; readonly host: string }
+  | { readonly do: "keep" | "never" | "ask-again"; readonly tab: number; readonly host: string }
   | { readonly do: "save" | "open" | "sign-out"; readonly name: string }
   | { readonly do: "unlock" | "lock" | "sign-out-of-everything" };
 /**
