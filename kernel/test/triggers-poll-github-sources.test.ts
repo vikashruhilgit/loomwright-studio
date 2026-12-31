@@ -124,7 +124,7 @@ describe("a poll spec names a source and the filter keys that source takes (AC8)
   });
 
   it("POLL_FILTER_KEYS stays the union of every source's keys", () => {
-    expect([...POLL_FILTER_KEYS].sort()).toEqual(["assignee", "author", "draft", "labels", "list", "project", "site", "space", "state", "status", "tags"]);
+    expect([...POLL_FILTER_KEYS].sort()).toEqual(["assignee", "author", "draft", "labels", "list", "project", "site", "space", "state", "status", "tags", "page", "from", "to", "words", "ignore", "ends"].sort());
   });
 
   it("a mistyped labels or assignee is invalid_spec", () => {

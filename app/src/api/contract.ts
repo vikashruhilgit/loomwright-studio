@@ -1143,6 +1143,25 @@ export interface Trigger {
   readonly last_result: string | null;
   readonly created_by: string;
   readonly created_at: IsoTime;
+  /** A trigger that waits for something new (D324). Absent on any other. */
+  readonly watch?: TriggerWatch;
+}
+
+/** What a watching trigger waits for and its last look, in the kernel's plain words (`kernel/src/triggers/watch.ts` `WatchView`). */
+export interface TriggerWatch {
+  /** "the page https://… changes". */
+  readonly waits: string;
+  /** What counts, and what doesn't. */
+  readonly counts: string;
+  /** How often it looks. */
+  readonly looks: string;
+  /** `null`: it hasn't looked since it was turned on or changed. */
+  readonly looked_at: IsoTime | null;
+  readonly found: string | null;
+  /** The last look failed: `found` says why. */
+  readonly failed: boolean;
+  /** When it last started the playbook. */
+  readonly started_at: IsoTime | null;
 }
 
 export interface TriggersQuery {

@@ -10,7 +10,9 @@ import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ContributedTool } from "../src/features/index.js";
 import { formatPlaybook } from "../src/playbooks/drafts.js";
+import { enableDisplay } from "../src/playbooks/enable.js";
 import { getPlaybook, mirrorPath, playbooksContribution, setPlaybookPolicy } from "../src/playbooks/index.js";
+import type { PlaybookRow } from "../src/playbooks/store.js";
 import { contributedToolHandler } from "../src/tools/server.js";
 import type { KernelToolContext, KernelToolResult } from "../src/tools/server.js";
 import { count, loopEnv } from "./loop-helpers.js";
@@ -145,6 +147,23 @@ describe("kernel_playbook_create with a structured poll (AC1)", () => {
     );
     const bare = value<Created>(await create({ name: "Bare", trigger: { kind: "poll", poll: { source: "github.pulls", repos: [REPO], interval_seconds: 120 } } }));
     expect(mirrorLines(bare.slug)).toContain(`- Schedule: poll \`github.pulls\` on \`${REPO}\`, no filters, every \`120\` seconds (proposed) (trigger ${bare.trigger_id})`);
+  });
+
+  it("D324: Wright drafts one that waits for a page or for a run's end; the file and the enable card say it in plain words", async () => {
+    const page = { source: "web.page", filters: { page: "https://harbour.test/tickets", from: "Spring", words: ["On sale"], ignore: ["dates"] }, interval_seconds: 3600 };
+    const made = value<{ id: number }>(await create({ name: "Spring tickets", trigger: { kind: "poll", poll: page } }));
+    const row = getPlaybook(env.store, made.id) as PlaybookRow;
+    const file = mirrorLines(row.slug).join("\n");
+    for (const words of ["starts when", "the page https://harbour.test/tickets changes", "It looks every hour"]) expect(file).toContain(words);
+    const card = enableDisplay(env.store, row, { summary: "ok" } as never);
+    expect(card).toContain("starts when: the page https://harbour.test/tickets changes\nwhat counts: Only lines from “Spring” on with “On sale”. Dates and times don't count.");
+    expect(card).toContain("when it looks: It looks every hour, and once more 15 minutes after it sees a change. Looking uses no AI.");
+
+    env.store.prepare("INSERT INTO saved_workspaces (id, path, repo, added_at, last_used_at) VALUES (1, '/w/harbour', 'o/harbour', 't', 't')").run();
+    const runs = (project: string) => create({ name: "Run report", trigger: { kind: "poll", poll: { source: "loomwright.runs", filters: { project, ends: ["finished", "asks"] }, interval_seconds: 300 } } });
+    expect(errorText(await runs("elsewhere"))).toContain("The saved projects are harbour (/w/harbour)");
+    const report = getPlaybook(env.store, value<{ id: number }>(await runs("harbour")).id) as PlaybookRow;
+    expect(enableDisplay(env.store, report, { summary: "ok" } as never)).toContain("starts when: a Loomwright run in harbour finishes or asks something");
   });
 
   it("a poll given as JSON text in spec still works and stores the same trigger", async () => {

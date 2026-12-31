@@ -173,6 +173,15 @@ async function pageStart(args: readonly string[] = ["--backlog", PLAN], over: Pa
   return startCockpitAction({ ...cockpit(), ...over }, { workspaceId: ws, action: "automate", startedBy: "owner", args });
 }
 
+it("D324: a start from a playbook's session keeps that playbook beside the page run, whose own fields still name none", async () => {
+  setProjectManager(store, ws, "lwm", T0);
+  setMode("auto");
+  const started = await startCockpitAction(cockpit(), { workspaceId: ws, action: "automate", startedBy: "wright", args: ["--backlog", PLAN], playbook: 7 });
+  expect(started).toMatchObject({ ok: true, run: { status: "done" } });
+  const payload = JSON.parse(store.prepare<[], string>("SELECT payload_json FROM event_queue ORDER BY id DESC LIMIT 1").pluck().get() as string) as Record<string, unknown>;
+  expect(payload[AUTOMATE_RUN_KEY]).toMatchObject({ playbook: null, asked_by_playbook: 7 });
+});
+
 describe("the project's Manager slot (lq2)", () => {
   it("is set and emptied only through the owner's write, keyed by the slot; one crew member may manage many projects", () => {
     expect(projectManager(store, ws)).toBeUndefined();

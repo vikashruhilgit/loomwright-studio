@@ -68,8 +68,8 @@ export function isPublicAddress(address: string, own: BlockList = ownNetworks())
   return PUBLIC_V6.check(address, "ipv6") && !REFUSED_V6.check(address, "ipv6") && !own.check(address, "ipv6");
 }
 
-/** A URL's host without the brackets of an IPv6 one, nor the final dot a name may carry. */
-export const bareHost = (hostname: string): string => hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase();
+/** A URL's host without the brackets of an IPv6 one, nor the final dots a name may carry. */
+export const bareHost = (hostname: string): string => hostname.replace(/^\[|\]$/g, "").replace(/\.+$/, "").toLowerCase();
 
 /** What the address alone settles, before any name is looked up. The URL parser has already turned `0x7f.1` into `127.0.0.1`. */
 export function refuseAddress(text: string): BrowserReason | undefined {

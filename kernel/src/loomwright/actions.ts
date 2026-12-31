@@ -441,6 +441,8 @@ interface RunEnvelope {
    * `studio` CLI, never a kernel-started session's). Only such a start may join a live run; set by the kernel alone.
    */
   readonly owner_join?: true;
+  /** D324: the playbook whose session started this. Set by the kernel alone, so a playbook that waits for runs never waits for its own. */
+  readonly asked_by_playbook?: number;
   /** D194: the requirement files the owner ticked, in the order they run, for a page start that names items instead of a plan doc. */
   readonly picked?: readonly string[];
   /** D293: what this plan start left out and where it is, in the owner's words (`leftOutWords`); written when it starts, and again when a queued run's turn leaves out more. */
@@ -568,6 +570,8 @@ export interface CockpitStartRequest {
    * the owner's `studio` CLI (never a kernel-started session's). A page `/automate` start with it may join a live run.
    */
   readonly ownerJoin?: boolean;
+  /** D324: the playbook of the session that asks, from the kernel's own session row. */
+  readonly playbook?: number;
   /** D194: the requirement files the owner ticked, in place of a plan doc, for the page `/automate` start only. Untrusted: `pickedItems` checks it. */
   readonly items?: unknown;
 }
@@ -1038,6 +1042,7 @@ export async function startCockpitAction(deps: CockpitActionDeps, req: CockpitSt
     ...(req.startedBy === "signal" && req.signal !== undefined ? { signal: { id: req.signal.id, fingerprint: req.signal.fingerprint } } : {}),
     ...(req.ownerJoin === true && req.startedBy === "owner" && isPageRunAction(action) ? { owner_join: true as const } : {}),
     ...(picked === undefined ? {} : { picked }),
+    ...(req.playbook === undefined ? {} : { asked_by_playbook: req.playbook }),
   };
   const at = deps.now().toISOString();
   const store = deps.store;
@@ -1457,12 +1462,12 @@ const SESSION_OUTCOME: Partial<Record<SessionStatus, string>> = { stopped: "the 
  * (the Manager or the plan doc may have changed since an Ask card was shown).
  */
 function queuePage(deps: CockpitActionDeps, target: CockpitTarget, id: number, plan: PagePlan, why?: string): LoomwrightActionRunRow {
-  const queued = queueRunOf(deps, target, plan);
+  const queued = queueRunOf(deps, target, id, plan);
   return "error" in queued ? finish(deps, id, "failed", queued.error) : finish(deps, id, "done", queuedOutcome(queued.id, plan.manager, why));
 }
 
 /** Queue `plan`'s run. D194: a run of picked items has no plan doc yet, so their list is written first (`picked-list.ts`). */
-function queueRunOf(deps: CockpitActionDeps, target: CockpitTarget, plan: PagePlan): { readonly id: number } | { readonly error: string } {
+function queueRunOf(deps: CockpitActionDeps, target: CockpitTarget, id: number, plan: PagePlan): { readonly id: number } | { readonly error: string } {
   const at = deps.now();
   let backlog = plan.backlog;
   if (backlog === null) {
@@ -1473,7 +1478,7 @@ function queueRunOf(deps: CockpitActionDeps, target: CockpitTarget, plan: PagePl
     }
   }
   try {
-    return { id: queuePageRun(deps.store, target.workspace.id, plan.manager, plan.attribution, backlog, at, plan.flags) };
+    return { id: queuePageRun(deps.store, target.workspace.id, plan.manager, plan.attribution, backlog, at, plan.flags, envelopeOf(getCockpitRun(deps.store, id)?.args ?? null)?.asked_by_playbook) };
   } catch (err) {
     if (plan.backlog === null) removePickedList(target.workspace.path, backlog);
     throw err;
@@ -1676,7 +1681,7 @@ async function joinLiveRun(deps: CockpitActionDeps, target: CockpitTarget, id: n
   }
   const now = deps.now();
   const next = new Date(now.getTime() + (JOIN_RETRY_DELAYS_MS[0] as number));
-  const queued = queueRunOf(deps, target, plan);
+  const queued = queueRunOf(deps, target, id, plan);
   if ("error" in queued) {
     record({ joined: false, reason: tried.reason, ...tried.record });
     return finish(deps, id, "failed", queued.error);

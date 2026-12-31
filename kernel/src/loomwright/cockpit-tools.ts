@@ -209,6 +209,18 @@ function runView(run: LoomwrightActionRunRow): Record<string, unknown> {
 /** A refusal's words. `items_not_ready` (D194, D293) quotes item titles, which can come from a ticket: wrapped as data. */
 const refusalMessage = (error: string, message: string): string => (error === "items_not_ready" ? wrapUntrusted(COCKPIT_TOOLS_SOURCE, message) : message);
 
+/** The playbook session `id` works for (D324): its own, or that of the session which made the task it was woken for, a few steps back. */
+function playbookBehind(store: Store, id: number): number | undefined {
+  let at: number | undefined = id;
+  for (let steps = 0; at !== undefined && steps < 10; steps += 1) {
+    const row: { playbook: number | null; task: number | null } | undefined = store.prepare<[number], { playbook: number | null; task: number | null }>("SELECT playbook, task_id AS task FROM sessions WHERE id = ?").get(at);
+    if (row?.playbook != null) return row.playbook;
+    if (row?.task == null) return undefined;
+    at = store.prepare<[number], number | null>("SELECT session_id FROM events WHERE kind = 'task_created' AND task_id = ? ORDER BY id LIMIT 1").pluck().get(row.task) ?? undefined;
+  }
+  return undefined;
+}
+
 /**
  * `kernel_loomwright_action`: start `action` in saved workspace `workspace` as Wright, in the mode the owner set for
  * it there. No mode or schedule field: the owner sets those in the cockpit. Wright only.
@@ -235,10 +247,12 @@ export const actionTool = defineTool({
     if (lead !== undefined) return lead;
     const engine = ENGINES.get(ctx.store);
     if (engine === undefined) return UNAVAILABLE;
+    const playbook = playbookBehind(ctx.store, ctx.sessionId);
     const started = await engine.start({
       workspaceId: args.workspace,
       action: args.action,
       startedBy: "wright",
+      ...(playbook == null ? {} : { playbook }),
       ...(args.args === undefined ? {} : { args: args.args }),
       ...(args.input === undefined ? {} : { input: args.input as Readonly<Record<string, string>> }),
     });

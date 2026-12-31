@@ -34,7 +34,7 @@ import { prClaimOf } from "./types.js";
 export const PLAYBOOK_SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
 /** What the mirror shows of a playbook's linked trigger (a `TriggerView`, or the same fields from the API). */
-export type MirrorTrigger = Pick<TriggerView, "id" | "kind" | "spec" | "next_fire_at">;
+export type MirrorTrigger = Pick<TriggerView, "id" | "kind" | "spec" | "next_fire_at" | "watch">;
 
 export class PlaybookMirrorPathError extends Error {
   constructor(message: string) {
@@ -123,6 +123,7 @@ function pollSchedule(spec: { source?: unknown; repos?: unknown; filters?: unkno
 }
 
 function schedule(trigger: MirrorTrigger): string {
+  if (trigger.watch !== undefined) return `starts when ${inline(trigger.watch.waits)}. ${inline(trigger.watch.counts)} ${inline(trigger.watch.looks)} (proposed)`;
   const spec = (typeof trigger.spec === "object" && trigger.spec !== null ? trigger.spec : {}) as { at?: unknown; cron?: unknown; tz?: unknown; source?: unknown; repos?: unknown; filters?: unknown; interval_seconds?: unknown };
   if (trigger.kind === "once" && typeof spec.at === "string") return `once at ${inline(spec.at)}`;
   if (trigger.kind === "cron" && typeof spec.cron === "string" && typeof spec.tz === "string") return `cron ${inline(spec.cron)} in ${inline(spec.tz)}`;

@@ -269,6 +269,10 @@ function queuedText(item: EventItem, read: PayloadRead | undefined): string {
   if (read?.status !== "ready") return printable(item.summary);
   const ref = textField(read.fields, "item_ref");
   if (ref === undefined) return printable(item.summary);
+  // D324: a page's or a run's ref is a number to the owner, so it is said in words.
+  const page = /^page:([a-z0-9.-]+)\//.exec(ref)?.[1];
+  if (page !== undefined) return printable(`Looking at what changed on ${page}`);
+  if (ref.startsWith("run:")) return "Looking at a Loomwright run";
   const revision = textField(read.fields, "revision");
   return printable(revision === undefined ? `Reviewing ${ref}` : `Reviewing ${ref} @ ${revision.slice(0, 7)}`);
 }

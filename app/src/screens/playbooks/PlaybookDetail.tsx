@@ -328,6 +328,7 @@ export function PlaybookDetail({
   const archived = isArchived(playbook);
   const state = stateOf(playbook);
   const on = isOn(playbook);
+  const watch = trigger?.watch;
   const nextFire = playbook.next_fire_at ?? trigger?.next_fire_at ?? null;
   const runBusy = actions.pending === `run:${playbook.id}`;
   return (
@@ -417,12 +418,38 @@ export function PlaybookDetail({
             </Button>
           </div>
           <dl className="pb-kv">
-            <dt>Fires on</dt>
-            <dd>{triggerText(trigger, playbook)}</dd>
-            <dt>Next fire</dt>
+            {watch === undefined ? (
+              <>
+                <dt>Fires on</dt>
+                <dd>{triggerText(trigger, playbook)}</dd>
+              </>
+            ) : (
+              <>
+                <dt>Starts when</dt>
+                <dd>{safe(watch.waits)}</dd>
+                <dt>What counts</dt>
+                <dd>{safe(watch.counts)}</dd>
+                <dt>When it looks</dt>
+                <dd>{safe(watch.looks)}</dd>
+              </>
+            )}
+            <dt>{watch === undefined ? "Next fire" : "Next look"}</dt>
             <dd className="pb-tn">{nextFire === null ? "not scheduled" : when(nextFire)}</dd>
-            <dt>Last result</dt>
-            <dd>{trigger === undefined ? "none" : lastResultWords(trigger.last_result)}</dd>
+            {watch === undefined ? (
+              <>
+                <dt>Last result</dt>
+                <dd>{trigger === undefined ? "none" : lastResultWords(trigger.last_result)}</dd>
+              </>
+            ) : (
+              <>
+                <dt>Last look</dt>
+                <dd data-testid={IDS.lastLook} data-failed={watch.failed ? "true" : undefined}>
+                  {watch.looked_at === null ? "It hasn't looked yet." : `${when(watch.looked_at)}. ${watch.failed ? "It failed. " : ""}${safe(watch.found ?? "")}`}
+                </dd>
+                <dt>Last start</dt>
+                <dd className="pb-tn">{watch.started_at === null ? "none yet" : when(watch.started_at)}</dd>
+              </>
+            )}
             <dt>Owner</dt>
             <dd data-testid={IDS.owner}>
               {owner === undefined ? (

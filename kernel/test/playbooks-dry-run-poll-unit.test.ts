@@ -163,7 +163,7 @@ describe("owner_step_open", () => {
   const listed = (): PollDryRun => pollOver({ spec: CLICKUP, items: [item(1, { ref: "clickup:a1" }), item(2, { ref: "clickup:b2", would: "skip", dedupe_key: "k2" })], reviewed: "clickup:a1" });
 
   it("is one of the closed preview reasons, between needs_github and rate_limited", () => {
-    expect([...PREVIEW_INCOMPLETE_REASONS]).toEqual(["connector_missing", "needs_github", "owner_step_open", "rate_limited", "source_error"]);
+    expect([...PREVIEW_INCOMPLETE_REASONS]).toEqual(["connector_missing", "needs_github", "not_looked_yet", "owner_step_open", "rate_limited", "source_error"]);
   });
 
   it("withOwnerStepOpen keeps the items, reviews nothing and carries each step verbatim in order", () => {
@@ -223,7 +223,7 @@ describe("owner_step_open", () => {
 
   it("the dry-run tool's description names owner_step_open and tells Wright to name poll.preview_incomplete.fix's owner steps as the owner's step, never propose them", () => {
     const description = dryRunTools[0]?.description ?? "";
-    expect(description).toContain("connector_missing, needs_github, owner_step_open, rate_limited or source_error");
+    expect(description).toContain("connector_missing, needs_github, not_looked_yet, owner_step_open, rate_limited or source_error");
     expect(description).toContain("name each owner step in poll.preview_incomplete.fix to the owner in plain words as their step, never propose them");
     expect(description).toContain("for a no_jobs ticket poll fit.owner_steps is empty and the step is the poll source's access");
   });

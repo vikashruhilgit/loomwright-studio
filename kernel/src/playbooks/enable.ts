@@ -292,6 +292,8 @@ function scheduleText(trigger: ReturnType<typeof linkedTriggerOf>): string {
   const spec = (typeof trigger.spec === "object" && trigger.spec !== null ? trigger.spec : {}) as { at?: unknown; cron?: unknown; tz?: unknown };
   if (trigger.kind === "once") return `trigger ${trigger.id}: once at ${String(spec.at)}`;
   if (trigger.kind === "cron") return `trigger ${trigger.id}: cron ${JSON.stringify(spec.cron)} in ${String(spec.tz)}`;
+  // D324: what it waits for, what counts and how often it looks. Who does it and the limits are the lines around this one.
+  if (trigger.watch !== undefined) return [`starts when: ${trigger.watch.waits}`, `what counts: ${trigger.watch.counts}`, `when it looks: ${trigger.watch.looks}`].join("\n");
   return `trigger ${trigger.id}: ${trigger.kind}`;
 }
 

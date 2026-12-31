@@ -64,7 +64,10 @@ import type { WouldDoEntry } from "../sessions/types.js";
 import type { Store } from "../store/store.js";
 import { fetchPollItems, githubConnectorState, parsePollSpec } from "../triggers/index.js";
 import { trackerOf } from "../triggers/poll.js";
+import { isWatchSpec } from "../triggers/watch.js";
+import type { WatchDeps } from "../triggers/watch-source.js";
 import type { TriggerView } from "../triggers/index.js";
+import { isOwnerSource } from "../brain/context.js";
 import { needsGithub } from "./items.js";
 import type { RunItem } from "./items.js";
 import { doneWithKey, evaluateDedupeKey } from "./runs.js";
@@ -75,7 +78,7 @@ import type { PlaybookRow } from "./store.js";
  * Why a poll preview is incomplete (closed here, defined once): no session started, the enable is still possible.
  * `owner_step_open` is the one that keeps its items (the poll ran; the review is skipped for the owner's open grant).
  */
-export const PREVIEW_INCOMPLETE_REASONS = Object.freeze(["connector_missing", "needs_github", "owner_step_open", "rate_limited", "source_error"] as const);
+export const PREVIEW_INCOMPLETE_REASONS = Object.freeze(["connector_missing", "needs_github", "not_looked_yet", "owner_step_open", "rate_limited", "source_error"] as const);
 export type PreviewIncompleteReason = (typeof PREVIEW_INCOMPLETE_REASONS)[number];
 
 /** What one polled item would do under the owner's dedupe key (closed here). */
@@ -156,6 +159,38 @@ export interface PollPreviewDeps {
   readonly agent: string;
   /** The reader a ticket source (`jira.issues`, `clickup.tasks`) calls its server through. Default: the kernel's real one (its Keychain is read only when a fetch gets that far). */
   readonly tickets?: McpTicketReader;
+  /** What a watching source reads through. Default: the kernel's real page reader. */
+  readonly watch?: WatchDeps;
+  /**
+   * Whether the owner wrote this page's address themselves. A dry run comes before the owner's yes, and an address goes to
+   * its site with everything in it, so a page is opened here only then. Absent: no page is opened.
+   */
+  readonly ownerWrote?: (address: string) => boolean;
+}
+
+/** How many of the owner's newest messages are read for an address. */
+const OWNER_MESSAGES = 50;
+
+/**
+ * Whether session `sessionId` answers the owner's own message, and the owner wrote exactly `address` to `agent` in it or
+ * lately. So text that got into a page, a ticket or a report can't have the kernel open an address with something in it.
+ */
+export function ownerWroteAddress(store: Store, agent: string, sessionId: number, address: string): boolean {
+  const answers = store.prepare<[number, string], string>("SELECT source FROM brain_messages WHERE session_id = ? AND agent = ? ORDER BY id DESC LIMIT 1").pluck().get(sessionId, agent);
+  if (answers === undefined || !isOwnerSource(answers)) return false;
+  const texts = store.prepare<[string], { source: string; text: string }>("SELECT source, text FROM brain_messages WHERE agent = ? ORDER BY id DESC LIMIT 500").all(agent).filter((m) => isOwnerSource(m.source));
+  return texts.slice(0, OWNER_MESSAGES).some(({ text }) =>
+    // Brackets may be around an address or in it.
+    [...text.split(/[\s<>"“”‘’]+/), ...text.split(/[\s<>"“”‘’()[\]]+/)].some((word) => {
+      const bare = word.replace(/[.,;:!?']+$/, "");
+      return [bare, `https://${bare}`].some((a) => {
+        if (!URL.canParse(a)) return false;
+        const url = new URL(a);
+        url.hash = "";
+        return url.href === address;
+      });
+    }),
+  );
 }
 
 function incomplete(spec: PollSpec, reason: PreviewIncompleteReason, fix: string): PollPlan {
@@ -223,7 +258,7 @@ export async function previewPoll(
   row: Pick<PlaybookRow, "id" | "version" | "dedupe_key_spec">,
   trigger: Pick<TriggerView, "id" | "spec" | "next_fire_at">,
 ): Promise<PollPlan> {
-  const { store, github, now, agent, tickets } = deps;
+  const { store, github, now, agent, tickets, watch } = deps;
   let spec: PollSpec;
   try {
     spec = parsePollSpec(JSON.stringify(trigger.spec));
@@ -233,7 +268,12 @@ export async function previewPoll(
 
   // A ticket source asks only for its own connection; a GitHub source for the connector, the client and the grant.
   const tracker = trackerOf(spec.source);
-  if (tracker !== undefined) {
+  if (isWatchSpec(spec)) {
+    // A page or a project's runs (D324) need no connector and no grant.
+    if (spec.source === "web.page" && deps.ownerWrote?.(spec.filters.page) !== true) {
+      return incomplete(spec, "not_looked_yet", "Studio opens this page only after the owner's yes, because its address isn't one the owner wrote. The card shows the whole address, and the first look comes after it is turned on.");
+    }
+  } else if (tracker !== undefined) {
     const gate = mcpConnectorGate(store, tracker.kind);
     if (gate.kind !== "open") return incomplete(spec, "connector_missing", `Connect ${tracker.label} in Integrations (the ${tracker.kind} connector is ${gate.status ?? "absent"}).`);
   } else {
@@ -241,8 +281,10 @@ export async function previewPoll(
     if (refused !== undefined) return refused;
   }
 
-  const fetched = await fetchPollItems(github, spec, tickets, store);
+  const fetched = await fetchPollItems(github, spec, tickets, store, watch);
   if (!fetched.ok) {
+    // The source's own fixed sentence, never outside text.
+    if (isWatchSpec(spec)) return incomplete(spec, "source_error", fetched.error === "client_error" ? (fetched.message ?? "It could not be read.") : "It could not be read.");
     if (fetched.error === "rate_limited") {
       return incomplete(spec, "rate_limited", `GitHub rate-limited the poll of ${fetched.repo}; try the dry run again after ${fetched.resets_at}.`);
     }
@@ -418,6 +460,8 @@ function itemNoun(source: string, n: number): string {
   if (source === "github.issues") return `issue${plural}`;
   if (source === "jira.issues") return `Jira issue${plural}`;
   if (source === "clickup.tasks") return `ClickUp task${plural}`;
+  if (source === "web.page") return `page${plural} it can read`;
+  if (source === "loomwright.runs") return `run${plural} that ended or ask${n === 1 ? "s" : ""} something`;
   if (source === "github.pr_comments") return `PR comment${plural}`;
   return `open pull request${plural}`;
 }
@@ -432,6 +476,7 @@ function itemNoun(source: string, n: number): string {
 export function formatPollSummary(poll: PollDryRun): string {
   const incomplete = poll.preview_incomplete;
   // `owner_step_open` is the one incomplete preview that kept its items: it lists them, then names the owner's step.
+  if (incomplete?.reason === "not_looked_yet") return `${incomplete.fix} No session started; this dry run still counts toward the enable.`;
   if (incomplete !== undefined && incomplete.reason !== "owner_step_open") {
     return `Poll preview incomplete (${incomplete.reason}): ${inline(incomplete.fix, 400)} No session started; this dry run still counts toward the enable, and a real run parks until this is fixed.`;
   }

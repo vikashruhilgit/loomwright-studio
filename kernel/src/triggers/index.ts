@@ -28,7 +28,8 @@ import { clip, errorMessage } from "../loop/internal.js";
 import type { Store } from "../store/store.js";
 import { triggersSubcommand } from "./cli.js";
 import { triggerRoutes } from "./routes.js";
-import { firePollTriggers } from "./poll.js";
+import { POLL_LANES, firePollTriggers } from "./poll.js";
+import type { PollLane } from "./poll.js";
 import { fireDueTriggers } from "./store.js";
 import { triggerTools } from "./tools.js";
 
@@ -61,30 +62,31 @@ export type { ConnectorState, Fetched, PollFireOutcome } from "./poll.js";
 /** The longest a tick waits for its polls: one that answers at once is told in that tick, a slow one never holds the loop. */
 export const POLL_TICK_WAIT_MS = 200;
 
-const pollsOut = new WeakMap<Store, { failed?: unknown }>();
+const pollsOut: Readonly<Record<PollLane, WeakMap<Store, { failed?: unknown }>>> = { services: new WeakMap(), pages: new WeakMap() };
 
 /**
- * Run `poll`, one at a time per store, and wait for it `POLL_TICK_WAIT_MS` at most. The rest goes on beside the loop: what
+ * Run `poll`, one at a time per store and lane, and wait for it `POLL_TICK_WAIT_MS` at most. The rest goes on beside the loop: what
  * it finds is written in one transaction, which reads the trigger, the kill switch and the pauses again first. A failure
  * that comes later is thrown by the next tick, so it is recorded as before.
  */
-export async function pollsOffTick(store: Store, poll: () => Promise<unknown>): Promise<void> {
-  const out = pollsOut.get(store);
+export async function pollsOffTick(store: Store, poll: () => Promise<unknown>, lane: PollLane = "services"): Promise<void> {
+  const outs = pollsOut[lane];
+  const out = outs.get(store);
   if (out !== undefined) {
     if (!("failed" in out)) return;
-    pollsOut.delete(store);
+    outs.delete(store);
     throw out.failed;
   }
   const mine: { failed?: unknown } = {};
-  pollsOut.set(store, mine);
+  outs.set(store, mine);
   let late = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const work = poll().then(
-    () => void pollsOut.delete(store),
+    () => void outs.delete(store),
     (err: unknown) => {
       if (late) mine.failed = err;
       else {
-        pollsOut.delete(store);
+        outs.delete(store);
         throw err;
       }
     },
@@ -110,11 +112,8 @@ export const triggersContribution: FeatureContribution = Object.freeze({
       } catch (err) {
         failures.push(err);
       }
-      try {
-        await pollsOffTick(store, () => firePollTriggers(store, github, now()));
-      } catch (err) {
-        failures.push(err);
-      }
+      const polled = await Promise.allSettled(POLL_LANES.map((lane) => pollsOffTick(store, () => firePollTriggers(store, github, now(), undefined, undefined, [lane]), lane)));
+      for (const p of polled) if (p.status === "rejected") failures.push(p.reason);
       if (failures.length === 1) throw failures[0];
       if (failures.length > 1) throw new Error(clip(failures.map(errorMessage).join("; ")));
     },

@@ -85,6 +85,7 @@ export const PAGES: Readonly<Record<string, string>> = Object.freeze({
   github_app_rejected: INTEGRATIONS_HASH,
   app_unresponsive: "#/health",
   machine_watch: "#/health",
+  "watch-problem": "#/playbooks",
   away: AWAY_HASH,
   fence: "#/settings/kernel",
   "voice-approval": "#/settings/talk",
