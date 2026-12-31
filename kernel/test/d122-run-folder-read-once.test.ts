@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const reads = vi.hoisted(() => ({ text: [] as string[], opened: [] as string[] }));
+const reads = vi.hoisted(() => ({ text: [] as string[], opened: [] as string[], at: new Map<unknown, string>() }));
 
 vi.mock("node:fs", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs")>();
@@ -17,12 +17,17 @@ vi.mock("node:fs", async (importOriginal) => {
   return {
     ...fs,
     readFileSync: ((p: unknown, ...rest: unknown[]) => {
-      reads.text.push(path(p));
+      const opened = reads.at.get(p);
+      reads.text.push(opened ?? path(p));
+      // Opened for its text, not for its title.
+      if (opened !== undefined) reads.opened.splice(reads.opened.lastIndexOf(opened), 1);
       return (fs.readFileSync as (...a: unknown[]) => unknown)(p, ...rest);
     }) as typeof fs.readFileSync,
     openSync: ((p: unknown, ...rest: unknown[]) => {
+      const fd = (fs.openSync as (...a: unknown[]) => unknown)(p, ...rest);
       reads.opened.push(path(p));
-      return (fs.openSync as (...a: unknown[]) => unknown)(p, ...rest);
+      reads.at.set(fd, path(p));
+      return fd;
     }) as typeof fs.openSync,
   };
 });

@@ -45,7 +45,9 @@
 // working, nothing starting or running for it and no card pending gets the owner's card. A lane wait listed here is
 // this module's, so a run with one is never a stall there.
 
-import { readdirSync, readFileSync, rmSync } from "node:fs";
+import { readRunText } from "../fence/read-plain.js";
+import { programAt } from "../sessions/work-user.js";
+import { readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { LANE_WATCHDOG_CARD_SOURCE, requestApproval } from "../approvals/store.js";
 import { latestRunSessionOf } from "../automate/run-sessions.js";
@@ -108,7 +110,7 @@ export function readLaneWatchdog(dataDir: string): LaneWatchdogSetting {
   const base = { default: LANE_WATCHDOG_DEFAULT, effective: LANE_WATCHDOG_DEFAULT };
   let text: string;
   try {
-    text = readFileSync(join(dataDir, LANE_WATCHDOG_FILE), "utf8");
+    text = readRunText(join(dataDir, LANE_WATCHDOG_FILE));
   } catch (err) {
     if ((err as { code?: unknown }).code === "ENOENT") return { state: "unset", after_minutes: null, action: null, ...base };
     return { state: "invalid", after_minutes: null, action: null, ...base, reason: "unreadable" };
@@ -190,7 +192,7 @@ export function liveMergeWatcherOf(path: string, ps: PsRead): { readonly pid: nu
   for (const name of names) {
     let text: string;
     try {
-      text = readFileSync(join(dir, name), "utf8").slice(0, 4096);
+      text = readRunText(join(dir, name)).slice(0, 4096);
     } catch {
       continue;
     }
@@ -201,7 +203,8 @@ export function liveMergeWatcherOf(path: string, ps: PsRead): { readonly pid: nu
     const pid = Number(pidText);
     let command: string | undefined;
     try {
-      command = ps(pid)?.command;
+      const known = programAt(path, pid);
+      command = known === undefined ? undefined : ps(known)?.command;
     } catch {
       continue;
     }

@@ -14,8 +14,9 @@
 //
 // The checkout itself is read through `run-state-checkout.ts`'s committed-object reads: refs and commits, never the
 // working tree, so uncommitted changes are not reported (D61 records why).
+import { readRunText } from "../fence/read-plain.js";
 import { execFile } from "node:child_process";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { readRunState as readRunStateDefault } from "../automate/run-state.js";
 import type { RunStateRead } from "../automate/run-state.js";
@@ -119,7 +120,7 @@ export function isBranchName(name: string): boolean {
 export function baseBranchOf(checkout: string): { readonly branch: string; readonly source: "config" | "default"; readonly note: string | null } {
   let text: string;
   try {
-    text = readFileSync(join(checkout, LOOMWRIGHT_CONFIG), "utf8");
+    text = readRunText(join(checkout, LOOMWRIGHT_CONFIG));
   } catch {
     return { branch: DEFAULT_BASE_BRANCH, source: "default", note: null };
   }

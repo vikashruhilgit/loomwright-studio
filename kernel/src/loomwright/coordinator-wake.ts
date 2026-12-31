@@ -63,7 +63,8 @@
 // (those go through Loomwright's resumer claim, bug 6). A coordinator that is refused again ends a new session, which
 // a later kernel restart may re-arm once more: one extra wake per restart at most, never a loop within one process.
 
-import { existsSync, readFileSync } from "node:fs";
+import { readRunText } from "../fence/read-plain.js";
+import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { isKillSwitchEngaged } from "../api/kill-switch.js";
 import { appendEvent } from "../loop/internal.js";
@@ -94,6 +95,7 @@ import { LANE_OWNER_STOPPED_STATE, withOwnerStop } from "./lane-owner-stop.js";
 import type { LaneRunRow } from "./lane-watch.js";
 import { NOT_MISTAKE_DENY_REASONS } from "../brain/studio-view.js";
 import { isSlotHold } from "../automate/lane-slots.js";
+import { programAt } from "../sessions/work-user.js";
 import { holderAlive } from "./run-lock.js";
 import { COORDINATOR_WAKE_HELD_BLOCKED_EVENT, COORDINATOR_WAKE_HELD_EVENT, COORDINATOR_WAKE_HELD_RELEASED_EVENT, heldBlockWhy, heldMerges, heldPrOf, isLaneOnlyClaim, isLaneOnlyClaimDeferral, isLegacyQuestionHold, isQuestionHold, lastHeldBlock, mootHeld, questionOpen } from "./held-merge.js";
 import type { HeldMerge } from "./held-merge.js";
@@ -490,7 +492,7 @@ function isFreshKey(key: string, seen: ReadonlySet<string>, ever: ReadonlySet<st
 /** Whether the run file still reads `running` (its own read, beside `lane-status`'s `run_status`). */
 function runFileRunning(checkout: string, runId: string): boolean {
   try {
-    return /^## Status:\s*running\s*$/m.test(readFileSync(join(checkout, ".supervisor", "automate", `${runId}.md`), "utf8"));
+    return /^## Status:\s*running\s*$/m.test(readRunText(join(checkout, ".supervisor", "automate", `${runId}.md`)));
   } catch {
     return false;
   }
@@ -774,7 +776,7 @@ export function applyWake(store: Store, run: LaneRunRow, doc: WakeDoc, deps: Pic
     } else if (merge?.kind === "held") {
       // The holder is the kernel's own unused claim (its launcher was /usr/bin/true, so nothing drives the run): not
       // another resumer. Record nothing for the merge; once Loomwright's claim grace runs out, the next fire reclaims it.
-      const own = ownClaim(merge.lines, deps.holderAlive ?? ((pid) => holderAlive(pid, null)));
+      const own = ownClaim(merge.lines, deps.holderAlive ?? ((pid) => claimHolderAlive(run.checkout, pid)));
       // Its lanes' `merged` keys too, when the wave lists them; a wave that lists none credits every lane `merged`
       // key (recording fewer would let a lane key wake a second coordinator beside the resumer that holds the run).
       // Only the wave `fire` named: another wave merged in the same read is fired on its own.
@@ -861,6 +863,16 @@ function claimPidOf(lines: readonly string[], re: RegExp): string | undefined {
     if (m?.[1] !== undefined) return m[1];
   }
   return undefined;
+}
+
+/** `holderAlive` for a number out of a file in `checkout`. When that can't be told, the claim counts as another's. */
+function claimHolderAlive(checkout: string, pid: number): boolean {
+  try {
+    const known = programAt(checkout, pid);
+    return known !== undefined && holderAlive(known, null);
+  } catch {
+    return true;
+  }
 }
 
 /**

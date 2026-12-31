@@ -180,6 +180,8 @@ export interface ApiServerOptions {
   readonly token: string;
   /** Default 0: an OS-assigned port. */
   readonly port?: number;
+  /** D321: a port that is already open, by its number among this process's files. Studio's Linux opens it as root. */
+  readonly openPort?: number;
   /**
    * Contributed routes, as merged by `mergeContributions` (collisions already
    * refused; each names its contribution as `owner`), matched after the
@@ -1325,10 +1327,12 @@ export async function startApiServer(options: ApiServerOptions, deps: ApiServerD
   await new Promise<void>((resolve, reject) => {
     const onError = (err: Error): void => reject(err);
     server.once("error", onError);
-    server.listen(options.port ?? 0, API_HOST, () => {
+    const up = (): void => {
       server.off("error", onError);
       resolve();
-    });
+    };
+    if (options.openPort === undefined) server.listen(options.port ?? 0, API_HOST, up);
+    else server.listen({ fd: options.openPort }, up);
   });
 
   const address = server.address() as AddressInfo;

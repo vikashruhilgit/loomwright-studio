@@ -9,7 +9,8 @@
 // every wake goes ahead as before; nothing is built in. Only the owner's route writes it (`PUT /automate/wake-stop`,
 // refused to a kernel-started session). The owner's own wake (Continue, or a decided card) is never held: it is the
 // owner's decision, not a repeat.
-import { readFileSync, rmSync } from "node:fs";
+import { readRunText } from "../fence/read-plain.js";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { appendEvent } from "../loop/internal.js";
 import { recordNotification } from "../notifications/record.js";
@@ -37,7 +38,7 @@ export const isWakeStopTimes = (v: unknown): v is number => typeof v === "number
 export function readWakeStop(dataDir: string): WakeStopSetting {
   let text: string;
   try {
-    text = readFileSync(join(dataDir, WAKE_STOP_FILE), "utf8");
+    text = readRunText(join(dataDir, WAKE_STOP_FILE));
   } catch (err) {
     if ((err as { code?: unknown }).code === "ENOENT") return { state: "unset", times: null };
     return { state: "invalid", times: null, reason: "unreadable" };

@@ -1,7 +1,8 @@
 // A checkout's parallel parent runs, read from disk: each `<run_id>.lanes` table under `.supervisor/automate/` whose run
 // file reads and says `parallel`. A leaf module (fs and the run-file readers only) so the session gate can read it
 // (`sessions/manager.ts`, the coordinator's `lane-sampler.sh` pin) as the lane watch does (`lane-watch.ts`).
-import { readdirSync, readFileSync } from "node:fs";
+import { readRunText } from "../fence/read-plain.js";
+import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { isRunId, parseRunFile } from "../automate/run-state.js";
 import { runFileParallel } from "../automate/run-flags.js";
@@ -20,7 +21,7 @@ export function parallelParents(checkout: string): { readonly runId: string; rea
     const runId = name.slice(0, -".lanes".length);
     if (!isRunId(runId)) continue;
     try {
-      const text = readFileSync(join(dir, `${runId}.md`), "utf8");
+      const text = readRunText(join(dir, `${runId}.md`));
       const run = parseRunFile(runId, text);
       if (run !== undefined && runFileParallel(text) !== null) out.push({ runId, status: run.status });
     } catch {

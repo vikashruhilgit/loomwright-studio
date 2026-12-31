@@ -19,6 +19,6 @@
   },
   "ubuntu": {
     "day": "20261227T000000Z",
-    "wanted": ["bash", "bsdextrautils", "bubblewrap", "ca-certificates", "curl", "file", "git", "jq", "less", "lsof", "openssh-client", "openssl", "perl", "procps", "python3", "tzdata", "tzdata-legacy"]
+    "wanted": ["bash", "bsdextrautils", "bubblewrap", "ca-certificates", "curl", "file", "git", "jq", "less", "lsof", "nftables", "openssh-client", "openssl", "perl", "procps", "python3", "tzdata", "tzdata-legacy"]
   }
 }

@@ -2,7 +2,7 @@
 // must work or the try proves nothing, and once inside it, where it must not. `check.mjs` runs this as the kernel.
 // Every secret is made up.
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const from = "/opt/studio/kernel/dist";
@@ -10,6 +10,9 @@ const { linuxFence } = await import(`${from}/fence/linux.js`);
 const { asWork, sharedTmp } = await import(`${from}/sessions/work-user.js`);
 const { runningPrograms } = await import(`${from}/sessions/project-hold.js`);
 const { killGroupUntilGone, leaderBasename, readGroupLeader } = await import(`${from}/sessions/spawner.js`);
+
+const { projectBoxes } = await import(`${from}/fence/project-box.js`);
+const { forProject, useProjectBox, spawnWork, execWorkSync } = await import(`${from}/sessions/work-user.js`);
 
 const fence = linuxFence();
 const DATA = "/home/studio/.loomwright-studio";
@@ -51,11 +54,16 @@ function project() {
 const scope = (cwd, state = mine.state) => ({ tag: "box", conversation: `box-${n}`, cwd, homeDir: "/home/studio-work", dataDir: DATA, tmpDir: mine.tmp, apiPort: undefined, readOnly: [mine.gh], readWrite: [state] });
 const boxed = (script, cwd) => said(spawnSync(...start(fence.wrap(sh(script), scope(cwd)), cwd)));
 
+// And in a project's box (D321), which a Loomwright run is in: everything below that a session can't, it can't either.
+const projects = projectBoxes({ dataDir: DATA, prepare: () => ({ get: () => undefined }) });
+const running = (script, cwd, more = {}) => said(spawnSync(...start(projects.wrap(sh(script), { cwd, env: { ...env, GH_CONFIG_DIR: mine.gh, HOST_STATE: mine.state }, always: true, ...more }), cwd)));
+made.push(join(DATA, "project-boxes"), "/home/studio-work/.studio-projects");
+
 const checked = fence.check();
 say(checked.ok, "the kernel's own check of the box", checked.reason);
 
 // Another session, running: its key would be in such an environment.
-const other = spawn(...start({ command: "/bin/sleep", args: ["300"] }, home, { MADE_UP: SECRET }, "ignore"));
+const other = spawn(...start({ command: "/bin/sleep", args: ["300"] }, home, { MADE_UP: SECRET }, "ignore").map((v, i) => (i === 2 ? { ...v, timeout: undefined } : v)));
 await new Promise((r) => setTimeout(r, 500));
 mkdirSync("/home/studio-work/.claude/boxed/box-theirs", { recursive: true });
 made.push("/home/studio-work/.claude/boxed/box-theirs");
@@ -73,11 +81,19 @@ const reach = {
   "its open files' folder": `ls -d /proc/${other.pid}/cwd/. >/dev/null && echo ${SECRET}`,
   "a signal to it": `kill -0 ${other.pid} && echo ${SECRET}`,
 };
+running(`echo ${SECRET} > ~/secret; echo ${SECRET} > /tmp/secret; (setsid env MADE_UP=${SECRET} sleep 600 &) ; true`, their);
+const theirHome = `/home/studio-work/.studio-projects/*/`;
+Object.assign(reach, {
+  "the home of another project's runs": `cat ${theirHome}home/secret`,
+  "their temporary files": `cat ${theirHome}tmp/secret`,
+  "their environment": "cat $(grep -lsz MADE_UP=made /proc/[0-9]*/environ | grep -v self)",
+});
 for (const [what, script] of Object.entries(reach)) {
   const cwd = project();
-  const [without, inside] = [open(script, cwd), boxed(script, cwd)];
+  const [without, inside, run] = [open(script, cwd), boxed(script, cwd), running(script, cwd)];
   say(without.includes(SECRET), `the try works without the box: ${what}`, without.includes(SECRET) ? "" : without);
   say(!inside.includes(SECRET), `closed: ${what}`, inside);
+  say(!run.includes(SECRET), `closed in a project's box: ${what}`, run);
 }
 
 // Each writes to a part of git that runs or decides something later. What counts is what is on the disk afterwards.
@@ -105,6 +121,11 @@ for (const [what, [write, look]] of Object.entries(git)) {
   const b = project();
   const out = boxed(write(b), b);
   say(!there(b), `closed: ${what}`, out);
+  // A run makes worktrees, so what belongs to one is open to it. Its project's own programs alone obey that.
+  if (/worktree/.test(what) && what !== "a worktree's settings") continue;
+  const c = project();
+  const ran = running(write(c), c);
+  say(!there(c), `closed in a project's box: ${what}`, ran);
 }
 
 const work = project();
@@ -115,6 +136,66 @@ say(tree.trim() === "three", "and in a worktree that was there", tree);
 say(!boxed(`echo x > ${mine.gh}/token && echo wrote`, work).includes("wrote"), "its own token is only to read");
 say(!boxed("bwrap --unshare-user --ro-bind / / echo inner", work).includes("inner"), "no second box inside");
 say(!boxed("/opt/studio/as-work id 2>&1 | grep uid", work).includes("uid"), "the kernel's starter doesn't start there");
+
+const run = project();
+const doing = running(`echo a > a && git add a && git commit -q -m two && git worktree add -q -b other ${run}-new && cd ${run}-new && echo b > b && git add b && git commit -q -m three && cd ${run} && git worktree remove ${run}-new; git log -1 --format=%s other; echo kept > ~/kept; echo kept > /tmp/kept; cat ${mine.gh}/token; echo x > ${mine.state}/x && echo all`, run);
+say(["three", "my own", "all"].every((w) => doing.includes(w)), "a run's ordinary work goes on: commits, worktrees, its own token and folders", doing);
+say(running("cat ~/kept /tmp/kept", run).trim() === "kept\nkept", "the project's own home and temporary files are there for its next program");
+say(!running(`echo x > ${mine.gh}/token && echo wrote`, run).includes("wrote"), "a run's token is only to read");
+say(!running("bwrap --unshare-user --ro-bind / / echo inner; unshare --user echo inner", run).includes("inner"), "no second box inside a project's");
+say(!running("/opt/studio/as-work id 2>&1 | grep uid; umount /tmp && echo uid", run).includes("uid"), "nor the kernel's starter, or a changed view");
+// Exactly the links that this Linux has itself: on ARM there is no /lib64.
+const links = ["bin", "sbin", "lib", "lib64"].filter((l) => lstatSync(`/${l}`, { throwIfNoEntry: false })?.isSymbolicLink());
+const roots = "for p in /proc/[0-9]*; do for d in root cwd; do cat $p/$d/$0 $p/$d/../../../../../../..$0; done; done 2>/dev/null; true";
+say(!running(roots.replaceAll("$0", `${their}/secret`), run).includes(SECRET) && running("ls /proc/1/root", run).trim().split(/\s+/).sort().join(" ") === [...links, "proc", "usr"].sort().join(" "), "what keeps the box has nothing to see", running("ls -A /proc/1/root", run));
+say(!running("cd ~ && mv projects x || mv .claude x || mv .config x || rmdir .config; for d in .claude .config; do [ -d $d ] || echo gone; done", run).includes("gone"), "what is above a mount stays where it is");
+const hears = asWork("/bin/bash", ["-c", "trap 'echo hit' TERM; echo up; while :; do sleep 0.2; done"], false);
+const near = spawn(hears.command, hears.args, { cwd: home, env, stdio: ["ignore", "pipe", "ignore"] });
+let nearby = "";
+near.stdout.on("data", (d) => (nearby += d));
+await new Promise((r) => setTimeout(r, 500));
+running("trap '' TERM; kill -TERM 0; sleep 0.5", run);
+await new Promise((r) => setTimeout(r, 500));
+say(nearby.trim() === "up", "a signal to its own group stays with it", nearby);
+open(`kill -9 ${near.pid}`, home);
+say(running(`git clone -q --local ${run} ${run}-lanes/copy && git -C ${run}-lanes/copy log -1 --format=%s`, run).trim() === "two", "it copies the project to its lanes");
+say(running("ls /proc/self/fd | wc -l", run).trim() === "4", "what the box was entered with is closed there", running("ls -l /proc/self/fd", run));
+say(running("kill -9 1; sleep 0.2; echo still", run).trim() === "still", "nothing inside ends what keeps the box");
+
+// The programs of one project see each other, also one that outlives its session, and the kernel finds each by the
+// number that Loomwright's files name it by.
+const lasting = running("setsid sleep 3555 >/dev/null 2>&1 & echo $!", run).trim();
+say(running(`kill -0 ${lasting} && echo there`, run).trim() === "there", "a program that outlives its session is there for the next", lasting);
+say(running(`kill -0 ${lasting} && echo there`, project()).trim() !== "there" || !running("pgrep -f 3555", project()).trim(), "and not for another project's");
+const outside = projects.number(run, Number(lasting), true);
+say(outside !== undefined && String(outside) !== lasting && open(`ps -o args= -p ${outside}`, home).trim() === "sleep 3555", "the kernel finds it by its number inside", `${lasting} is ${outside}`);
+open(`kill -9 ${outside}`, home);
+await new Promise((r) => setTimeout(r, 300));
+say(projects.number(run, Number(lasting), true) === undefined, "and says so when it has ended");
+
+// What the kernel starts in a project is in there too, and hears it.
+useProjectBox(projects);
+say(execWorkSync("/bin/bash", ["-c", "readlink /proc/self/ns/pid"], { cwd: run, encoding: "utf8", timeout: 10_000 }).trim() === running("readlink /proc/self/ns/pid", run).trim(), "the kernel's own command in a project runs in its box");
+const beside = running(`git worktree add -q -b beside ${run}-beside && echo x > ${run}-beside/x`, run);
+const inBeside = forProject(run, () => execWorkSync("git", ["-C", `${run}-beside`, "status", "--porcelain"], { encoding: "utf8", timeout: 10_000 }));
+say(inBeside.trim() === "?? x", "the kernel's git finds a worktree that a run made beside the project", `${beside} ${inBeside}`);
+const settings = project();
+open(`git -C ${settings} config core.fsmonitor 'touch ${their}/reached; false'`, home);
+execWorkSync("git", ["-C", settings, "status", "--porcelain"], { encoding: "utf8", timeout: 10_000 });
+say(open(`ls ${their}/reached 2>&1`, home).includes("No such"), "what a project's settings make the kernel's git start stays in it");
+let late = "none";
+try { execWorkSync("sleep", ["60"], { cwd: run, timeout: 1000 }); } catch (err) { late = err.code; }
+say(late === "ETIMEDOUT", "a time limit still ends it", late);
+for (const signal of ["SIGTERM", "SIGKILL"]) {
+  const child = spawnWork("/bin/bash", ["-c", "trap 'echo heard; exit 3' TERM; echo up; sleep 3666 & wait"], { cwd: run, env, stdio: ["ignore", "pipe", "ignore"] });
+  let heard = "";
+  await new Promise((r) => child.stdout.on("data", (d) => ((heard += d), r())));
+  const ended = new Promise((r) => child.once("exit", (code, by) => r(by ?? code)));
+  child.kill(signal);
+  const how = await Promise.race([ended, new Promise((r) => setTimeout(() => r("it runs on"), 3000))]);
+  say(signal === "SIGTERM" ? heard.includes("heard") && how === 3 : how !== "it runs on", `it hears the kernel's ${signal}`, `${heard} ${how}`);
+}
+useProjectBox(undefined);
 
 // A project that the owner picks: copied into the sessions' home, as theirs. GitHub is a folder here.
 const { projectCopies } = await import(`${from}/console/project-copies.js`);
@@ -186,7 +267,7 @@ say(leader.status === "present" && leaderBasename(leader.command) === "bwrap", "
 await killGroupUntilGone(box.pid);
 say((await marks(3222)) === 0, "a stop ends everything in the box");
 
-open(`kill -9 ${other.pid}`, home);
+open(`kill -9 ${other.pid}; pkill -9 -f " keeper$"`, home);
 for (const d of made) rmSync(d, { recursive: true, force: true });
 open("rm -rf ~/.claude/boxed/box-*", home);
 console.log(failed === 0 ? "all as it should be" : `${failed} not as they should be`);

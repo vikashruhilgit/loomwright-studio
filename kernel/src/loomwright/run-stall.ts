@@ -33,8 +33,9 @@
 // queued or a run session of it starts. Lifecycle stays the kernel's (invariant 2); the Manager is not asked, since a
 // stalled run is one no one else acted on.
 
+import { openRunFile } from "../fence/read-plain.js";
 import { ownerMessage } from "../automate/owner-words.js";
-import { closeSync, fstatSync, openSync, readSync } from "node:fs";
+import { closeSync, fstatSync, readSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { isKillSwitchEngaged } from "../api/kill-switch.js";
 import { RUN_STALL_CARD_SOURCE, requestApproval } from "../approvals/store.js";
@@ -102,7 +103,7 @@ function cleaned(text: string, max: number): string {
 function tailOf(path: string, bytes: number): string | undefined {
   let fd: number;
   try {
-    fd = openSync(path, "r");
+    fd = openRunFile(path);
   } catch {
     return undefined;
   }

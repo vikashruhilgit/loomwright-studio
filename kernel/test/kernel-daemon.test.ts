@@ -244,7 +244,7 @@ describe("startKernel", () => {
     // The start options, D42's restart included, are daemon-exit.ts's `daemonStartOptions`, tested by what it does there.
     // The one thing daemon.ts adds to them is the host's rest (D276, `host-pipe.test.ts`), and only with a host's pipe.
     expect(daemonSource).toContain(
-      "startKernel({ ...daemonStartOptions(args, () => kernel, exitWith), ...(restingUntil === undefined ? {} : { restingUntil }) }, daemonKernelDeps())",
+      "startKernel({ ...daemonStartOptions(args, () => kernel, exitWith), ...(restingUntil === undefined ? {} : { restingUntil }), ...(openPort === undefined ? {} : { openPort }) }, daemonKernelDeps())",
     );
     const reads: string[] = [];
     const requests: string[] = [];

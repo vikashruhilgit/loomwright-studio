@@ -1,4 +1,5 @@
 import type { RunNotes } from "../fence/run-notes.js";
+import type { ProjectBox } from "./work-user.js";
 import type { SessionPicture } from "./prompt.js";
 import type { RunningFor } from "./project-hold.js";
 import type { Fence } from "../fence/types.js";
@@ -892,6 +893,8 @@ export interface SessionManagerOptions {
   readonly apiPort?: () => number | undefined;
   /** D235: notes what the fence would refuse a Loomwright run. Absent: runs start as they are. */
   readonly runNotes?: Pick<RunNotes, "wrap">;
+  /** D321: the boxes of projects, in Studio's Linux only. */
+  readonly projectBox?: ProjectBox;
   /** How long `stopSession` waits after closing the input before killing the group. Default `DEFAULT_STOP_GRACE_MS` (2 000 ms). */
   readonly stopGraceMs?: number;
   /** After the first auth-failure signal, the group is killed within this long. Default 30 000 ms. */

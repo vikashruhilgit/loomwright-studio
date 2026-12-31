@@ -17,7 +17,7 @@ export interface FenceScope {
   readonly dataDir: string;
   /** The session's own temporary folder. */
   readonly tmpDir: string;
-  /** The kernel's API port. */
+  /** The kernel's API port, which a Mac's fence closes. */
   readonly apiPort: number | undefined;
   /** Folders inside `dataDir` that are this session's own. */
   readonly readOnly: readonly string[];
@@ -50,8 +50,11 @@ export type FenceNote = Omit<FenceRefusal, "count">;
 export interface Fence {
   /** It holds only while nothing outside it works in the same project (`sessions/project-hold.ts`). */
   readonly alone?: true;
-  /** Whether the fence really holds on this computer right now: tried with a made-up secret, not assumed. */
-  check(): FenceCheck;
+  /**
+   * Whether the fence really holds on this computer right now: tried with a made-up secret, not assumed. In Studio's
+   * Linux the port of the kernel's API is closed to the sessions' user as a whole (D321), so there it is tried here.
+   */
+  check(apiPort?: number): FenceCheck;
   /** Throws when what the session works in can't be closed as it should be; the session then does not start. */
   wrap(command: { readonly command: string; readonly args: readonly string[] }, scope: FenceScope): FencedCommand;
   /** Hears what macOS reports, which isn't everything it refuses. */

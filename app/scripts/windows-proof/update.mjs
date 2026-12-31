@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { bringIn, endAll, expect, step } from "../../../windows/linux/proof.mjs";
-import { LINUX, LOG, endHard, hasKey, inLinux, keeper, kernelPid, running, saveKey, studios, until, whatRuns } from "./studio.mjs";
+import { LINUX, LOG, endHard, hasKey, inLinux, keeper, kernelNow, running, saveKey, studios, until, whatRuns } from "./studio.mjs";
 
 if (process.platform !== "win32" || process.env.CI === undefined) {
   console.error("This brings a Linux into the computer and changes it, so it runs only on a Windows CI machine.");
@@ -53,7 +53,7 @@ const updating = async (state) => {
 /** Ends the keeper, as an installer does, and starts it again as Studio does. */
 async function again() {
   studios().keeper.forEach(endHard);
-  await step("the kernel stops with its keeper", 60, () => until(async () => (await kernelPid()) === ""));
+  await step("the kernel stops with its keeper", 60, () => until(async () => (await kernelNow()) === ""));
   spawn(exe, ["keeper"], { stdio: "ignore", detached: true }).unref();
 }
 
@@ -96,26 +96,26 @@ async function check() {
   await rename(OLDER);
   comesWith(linuxFile, build, "0".repeat(64));
   await again();
-  const old = await step("the kernel runs", 120, () => running(first.pid));
+  const old = await step("the kernel runs", 120, () => running(first.kernel));
   await step("another kernel is offered", 30, () => until(() => updating("offered")));
   await keeper("update start");
   expect("a file with a wrong checksum is refused", (await step("it is refused", 60, () => until(async () => (await updating("offered")).failed))), "damaged");
   expect("nothing was installed", [await buildIn(), await left()].join(), `${OLDER},`);
-  expect("the same kernel runs", await kernelPid(), old.pid);
+  expect("the same kernel runs", await kernelNow(), old.kernel);
 
   // Something still runs. No model here, so the session is only a line in the kernel's own list.
   comesWith(linuxFile, build);
   await again();
-  const busy = await step("the kernel runs", 120, () => running(old.pid));
+  const busy = await step("the kernel runs", 120, () => running(old.kernel));
   await step("another kernel is offered", 30, () => until(() => updating("offered")));
   await sql("INSERT INTO sessions (agent, status, model, started_at, created_at, updated_at) VALUES ('made-up', 'running', 'm', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')");
   await keeper("update start");
   expect("it waits for the session", (await step("copied", 150, () => until(() => updating("waiting")))).running !== 0, true);
   await sleep(10_000);
   expect("it still waits for one", (await keeper("update")).running, 1);
-  expect("and stopped nothing", await kernelPid(), busy.pid);
+  expect("and stopped nothing", await kernelNow(), busy.kernel);
   await sql("UPDATE sessions SET status = 'completed' WHERE agent = 'made-up'");
-  const fresh = await step("then the new kernel runs", 150, () => until(async () => (await updating("none")) && running(busy.pid)));
+  const fresh = await step("then the new kernel runs", 150, () => until(async () => (await updating("none")) && running(busy.kernel)));
   expect("it is the one that came with Studio", await buildIn(), build);
   expect("and it can start sessions", await starter(), STARTER);
   expect("with the same saved keys", [fresh.token === first.token, await hasKey(fresh)].join(), "true,true");
@@ -126,11 +126,11 @@ async function check() {
   const version = await newest();
   comesWith(await brokenKernel(), BROKEN);
   await again();
-  const good = await step("the kernel runs", 120, () => running(fresh.pid));
+  const good = await step("the kernel runs", 120, () => running(fresh.kernel));
   await step("another kernel is offered", 30, () => until(() => updating("offered")));
   await keeper("update start");
   expect("the new kernel doesn't start, and the owner is told", (await step("it goes back", 150, () => until(async () => (await updating("offered")).failed))), "no_start");
-  const back = await step("the old kernel answers again", 120, () => running(good.pid));
+  const back = await step("the old kernel answers again", 120, () => running(good.kernel));
   expect("the broken one did run", readFileSync(LOG, "utf8").includes("the broken kernel changed the database"), true);
   expect("the old kernel is back, with its database", [await buildIn(), await newest()].join(), [build, version].join());
   expect("and it can start sessions", await starter(), STARTER);
@@ -141,7 +141,7 @@ async function check() {
   await rename(OLDER);
   comesWith(linuxFile, build);
   await again();
-  await step("the kernel runs", 120, () => running(back.pid));
+  await step("the kernel runs", 120, () => running(back.kernel));
   await step("another kernel is offered", 30, () => until(() => updating("offered")));
   await keeper("update start");
   await step("it is being changed", 150, () => until(() => updating("changing"), 50));

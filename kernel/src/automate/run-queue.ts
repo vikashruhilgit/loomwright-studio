@@ -50,7 +50,8 @@
 // The `studio` CLI loads it through the launch, so it imports only node `fs` /
 // `path`, the store type, the loop's `internal.ts` leaf, the protected-path
 // resolver, the session status list, the atomic write and this feature's readers.
-import { readFileSync, rmSync } from "node:fs";
+import { readRunText } from "../fence/read-plain.js";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { appendEvent, clip } from "../loop/internal.js";
 import { resolvedPath } from "../protected-paths.js";
@@ -101,7 +102,7 @@ export function isRunLimit(value: unknown): value is number {
 export function readRunLimit(dataDir: string): RunLimit {
   let text: string;
   try {
-    text = readFileSync(join(dataDir, RUN_LIMIT_FILE), "utf8");
+    text = readRunText(join(dataDir, RUN_LIMIT_FILE));
   } catch (err) {
     if ((err as { code?: unknown }).code === "ENOENT") return { state: "unset", runs_at_once: null, effective: 1 };
     return { state: "invalid", runs_at_once: null, effective: 1, reason: "unreadable" };

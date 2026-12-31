@@ -5,7 +5,8 @@
 // text, a tool call's name and its first argument, a result), and never a tool result's content, so file text and
 // command output a lane read stay out of the page.
 
-import { closeSync, openSync, readSync, statSync } from "node:fs";
+import { openRunFile } from "../fence/read-plain.js";
+import { closeSync, readSync, statSync } from "node:fs";
 import type { Store } from "../store/store.js";
 import { laneLogsOf } from "./lane-watch.js";
 import type { LaneRunRow } from "./lane-watch.js";
@@ -93,7 +94,7 @@ export function readLogTail(path: string, max: number = LANE_LOG_TAIL_BYTES): st
     const len = Math.min(size, max);
     if (len === 0) return "";
     const buf = Buffer.alloc(len);
-    fd = openSync(path, "r");
+    fd = openRunFile(path);
     readSync(fd, buf, 0, len, size - len);
     let text = buf.toString("utf8");
     if (len < size) text = text.slice(text.indexOf("\n") + 1);

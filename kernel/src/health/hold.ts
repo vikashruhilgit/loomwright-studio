@@ -73,7 +73,7 @@ export async function readHolds(store: Store, installPath: string, exec: ExecFn)
   return Promise.all(
     liveRuns(store).map(async (r) => {
       const runFile = runFileOf(r.checkout, r.parent_run_id);
-      const status = await exec("/bin/bash", [script, "status", runFile, "--json"]);
+      const status = await exec("/bin/bash", [script, "status", runFile, "--json"], { cwd: r.checkout });
       const read = readHoldState(status.stdout);
       return { lane_run: r.id, checkout: r.checkout, run_id: r.parent_run_id, run_file: runFile, hold: read.hold, status_note: read.note ?? (status.ok ? null : status.message.slice(0, 200) || null) };
     }),
@@ -91,7 +91,7 @@ export async function runHold(store: Store, installPath: string, exec: ExecFn, l
   const runFile = runFileOf(run.checkout, run.parent_run_id);
   const ownerCommand = `${verb === "hold" ? "Hold" : "Release"} run ${run.parent_run_id} (Studio, System health)`;
   const args = verb === "hold" ? ["hold", runFile, "--reason", reason, "--owner-command", ownerCommand] : ["release", runFile, "--owner-command", ownerCommand];
-  const out = await exec("/bin/bash", [holdScriptOf(installPath), ...args]);
+  const out = await exec("/bin/bash", [holdScriptOf(installPath), ...args], { cwd: run.checkout });
   if (!out.ok) return { ok: false, error: "refused", message: (out.message || out.stdout).trim().slice(0, 500) || `Loomwright's automate-hold.sh ${verb} failed.` };
   return { ok: true, output: out.stdout.trim().slice(0, 500) };
 }

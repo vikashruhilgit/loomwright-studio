@@ -1,6 +1,6 @@
 # The key fence
 
-Part of [the architecture](../ARCHITECTURE.md). Decisions: [D235](../decisions/D235.md), [D237](../decisions/D237.md), [D259](../decisions/D259.md). Code: `kernel/src/fence/`, `kernel/src/sessions/session-fence.ts`, `kernel/src/sessions/credential-pipe.ts`, `kernel/src/console/fence.ts`.
+Part of [the architecture](../ARCHITECTURE.md). Decisions: [D235](../decisions/D235.md), [D237](../decisions/D237.md), [D259](../decisions/D259.md), [D321](../decisions/D321.md). Code: `kernel/src/fence/`, `kernel/src/sessions/session-fence.ts`, `kernel/src/sessions/credential-pipe.ts`, `kernel/src/console/fence.ts`.
 
 A session that can run commands runs inside a fence held by macOS. It covers the CLI, its hooks, every command and everything those start.
 
@@ -12,8 +12,9 @@ A session that can run commands runs inside a fence held by macOS. It covers the
 |---|---|
 | Wright or a crew member that can run commands | fenced |
 | One that can't run commands | no fence |
-| A Loomwright run, or a session for any other Loomwright command, reading ones too | only noted, nothing refused; a `session_unfenced` event with `loomwright_run`, and `noted` true or false |
+| A Loomwright run, or a session for any other Loomwright command, reading ones too | on a Mac only noted, nothing refused; a `session_unfenced` event with `loomwright_run`, and `noted` true or false. [On a PC](#on-a-pc) it works in its project's box |
 | The owner turned the fence off | no fence; a `session_unfenced` event with `owner_off` |
+| The fence is on again, but work from before still runs in the project (on a PC) | no box until that ends; a `session_unfenced` event with `older_work` |
 | The fence can't hold, or the session would sign in from the Keychain | it does not start: `fence_unavailable`, and a notification |
 
 ## What a fenced session can do
@@ -79,20 +80,35 @@ Then refusing comes as a change of its own, with its own switch in Settings. Unt
 In [Studio's Linux](studios-linux.md#how-sessions-are-kept-apart) the fence is a closed box (`kernel/src/fence/linux.ts`). The same sessions get it as on the Mac, and none starts without it unless the owner turned it off. What differs:
 
 - **Another Linux user runs every session,** with or without the box. So Studio's folder is closed to a run too, and to sessions while the switch is off.
-- **A run without a box can reach other sessions' projects and their shared folders, with a GitHub token and the crew's memory among them.** Settings says so. Nothing is noted for a run there.
-- **A session in a box and work without one wait for each other** when they are in the same project (`kernel/src/sessions/project-hold.ts`, [D259](../decisions/D259.md)). The start is refused as `project_busy` with the words for the owner, and tried again every half minute. What the owner starts by hand is refused instead, with the reason. A crew member in its own memory folder, such as a Manager that answers a run's question, never waits.
+- **A Loomwright run works in its project's box,** see below. Nothing is noted for it.
+- **A crew session and a run wait for each other** when they are in the same project (`kernel/src/sessions/project-hold.ts`, [D259](../decisions/D259.md)). So does anything that has no box. The start is refused as `project_busy` with the words for the owner, and tried again every half minute. What the owner starts by hand is refused instead, with the reason. A crew member in its own memory folder, such as a Manager that answers a run's question, never waits.
 - **What isn't the session's own is not there,** instead of refused. `ps` works, and shows only the box's own processes.
-- **Studio's API port can be reached.** Every call there needs the token, but for the three that GitHub's setup in the browser uses.
+- **Studio's API port is closed to every session,** with or without a box, by Linux's firewall (`windows/linux/files/opt/studio/closed`). Nothing of it stays reachable. The tools Studio gives a session go through the pipe to its Claude process.
 - **Linux doesn't report what was refused,** so there is no `session_fence_refused` and no notification.
 - **Each conversation keeps its own records,** so one started with the box can't go on without it, nor the other way round.
 - **Files that git looks for are made, empty, when they are missing,** because only a file that is there can be closed. Git reads an empty one as nothing. The main `.git` also gets a `commondir` file that says `.`, which git reads as the folder itself.
 - **A session can't add or remove a worktree,** and writes only in its own one's part of git.
 
+### The box of a project
+
+`kernel/src/fence/project-box.ts` and `/opt/studio/project-box` ([D321](../decisions/D321.md)). In it are a project's Loomwright runs, their lanes and steps, and what the kernel itself starts there: `execWork` and its siblings in `work-user.ts` put it around their command.
+
+- **A small program keeps the box's list of processes** as long as Linux runs, so a lane outlives its session and the kernel. `<data>/project-boxes/` says which program that is. When it is gone, everything in the box has ended, and the next start makes a new one.
+- **Which project a place belongs to:** the outermost one around it. A worktree and a lane in `<project>-lanes` belong to the main checkout. A place that names a project which doesn't name it back is not part of it.
+- **A place that is only in the box:** inside `forProject` the kernel finds the folder behind it (`seenAt`), and a command elsewhere is refused. The gate uses it for the places that a session names.
+- **No box** is an answer only when the switch is off, or in a place where no run can write: the sessions' home itself, the installed plugins, and folders of root's. Anywhere else a command has to be in a project. A folder that isn't there is an error, and so is one without git that no session was started in.
+- **What a run writes and the kernel reads** goes through `read-plain.ts`: only a plain file is read, so the kernel never waits for anything else.
+- **The program that keeps the box** has a root of its own with nothing but the system's programs.
+- **git copies a lane** instead of sharing files with the project (`windows/linux/files/usr/local/bin/git`).
+- **Each start says anew what is mounted.** The project's own home and temporary files are in `/home/studio-work/.studio-projects/`.
+- **Two numbers for one process.** Loomwright's files name it by its number in the box. `programAt` gives the kernel's number for it, looked up fresh before a signal. When Linux doesn't say, the caller takes the program for running.
+- **The switch** counts for a project once nothing of the other kind runs there.
+
 ## What the review found
 
 An attack-style review tried the finished fence with made-up secrets. macOS's part held. Fixed after it, each with a test: a session now writes only its own records in Claude's folders, more of git's own files are closed, and a file name can't pass for a line in the notes. Left open, and why:
 
-- **Loomwright's own commands are only noted,** the short reading ones too. They use the same scripts and sign-in as runs, so they are decided together with them.
+- **On a Mac, Loomwright's own commands are only noted,** the short reading ones too. They use the same scripts and sign-in as runs, so they are decided together with them.
 - **The owner's notification names five refusals and counts the rest.** A noisy session can push a telling one out of the five; it was still refused, and Budget & audit lists up to 20.
 - **`canRunCommands` knows today's tools.** A new tool that can start a program must be added there.
 - **The fence is tried once each time Studio starts,** not before every session. If macOS dropped it later, a session would fail to start, not run open.

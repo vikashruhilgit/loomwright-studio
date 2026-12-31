@@ -1,0 +1,45 @@
+#!/bin/bash
+# The box of a project (D321): everything Loomwright starts there, and what the kernel runs there for it, shares one
+# list of programs, because Loomwright's own files name them by number. Only the kernel runs this, through as-work.
+#   project-box hold                          starts what keeps the box, and prints the number of its keeper
+#   project-box in <keeper> <bubblewrap's lines> -- <command...>   becomes the command, inside it
+set -eu
+case ${1-} in
+hold)
+  exec 8< <(exec setsid unshare --user --map-current-user --keep-caps --pid --fork --kill-child --mount-proc "$0" first 2>&1 & echo $!)
+  read -r keeper <&8; read -r said <&8 || said=nothing
+  [ "$said" = ready ] || { kill -9 "$keeper" 2>/dev/null || :; echo "project-box: Linux made no box: $said" >&2; exit 1; }
+  echo "$keeper"
+  ;;
+first)
+  # Nothing in here makes a box of its own. Then every right that came with the new box is given up.
+  echo 0 > /proc/sys/user/max_user_namespaces
+  # What it sees, everything in the box could look at through it. So it moves to a root of its own with nothing but the
+  # system's programs, and the old one is taken away before anything else is in here.
+  exec 9<>/dev/null
+  r=/mnt; mount -t tmpfs -o mode=755,nosuid,nodev box $r
+  mkdir $r/usr $r/proc $r/old
+  for l in bin sbin lib lib64; do [ ! -L /$l ] || ln -s "$(readlink /$l)" $r/$l; done
+  mount --rbind /usr $r/usr; mount --rbind /proc $r/proc
+  cd $r; pivot_root . old; cd /
+  # The tools for these two look for the system's settings, which aren't here. 2: with all that is in it. 39: to read only.
+  python3 -I -c 'import ctypes, os
+c = ctypes.CDLL(None, use_errno=True)
+def done(r):
+    if r != 0: raise OSError(ctypes.get_errno(), "the old root is still there")
+done(c.umount2(b"/old", 2)); os.rmdir("/old"); done(c.mount(None, b"/", None, ctypes.c_ulong(39), None))'
+  exec setpriv --ambient-caps=-all --inh-caps=-all --bounding-set=-all --no-new-privs bash -c '
+    trap "" HUP INT TERM
+    echo ready; exec <&9 >&9 2>&1 9>&-; cd /
+    # The first program takes the end of every other one whose parent is gone.
+    while :; do sleep 1000000 & wait; done' keeper
+  ;;
+in)
+  keeper=$2; shift 2
+  exec 10</proc/"$keeper"/ns/user 11</proc/"$keeper"/ns/pid_for_children
+  # The kernel knows by this what is about to be in there (kernel/src/sessions/project-hold.ts).
+  export STUDIO_PROJECT_BOX=1
+  exec /usr/bin/bwrap --userns 10 --pidns 11 --assert-userns-disabled --unshare-ipc "$@"
+  ;;
+*) echo "project-box: hold, or in" >&2; exit 2 ;;
+esac

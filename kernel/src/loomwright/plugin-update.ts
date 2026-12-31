@@ -49,8 +49,9 @@
 //
 // State: the current or last update is kept in memory per store. A kernel stopped mid-update loses only that record
 // (invariant 2); the versions are re-read from disk on every view.
+import { readRunText } from "../fence/read-plain.js";
 import { execFile } from "node:child_process";
-import { accessSync, constants, existsSync, readFileSync, rmSync, statSync } from "node:fs";
+import { accessSync, constants, existsSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 import { stripCredentialEnv } from "../auth/credential-env.js";
@@ -713,7 +714,7 @@ export interface UnattendedUpdateSetting {
 /** The switch as `<dataDir>/config/loomwright-unattended-update.json` reads: exactly `{enabled: true, set_at}`, else off. */
 export function readUnattendedUpdate(dataDir: string): UnattendedUpdateSetting {
   try {
-    const value: unknown = JSON.parse(readFileSync(join(dataDir, UNATTENDED_UPDATE_FILE), "utf8"));
+    const value: unknown = JSON.parse(readRunText(join(dataDir, UNATTENDED_UPDATE_FILE)));
     if (isObject(value) && value.enabled === true && typeof value.set_at === "string" && Object.keys(value).length === 2) return { enabled: true, set_at: value.set_at };
   } catch {
     // Absent or unreadable: off.

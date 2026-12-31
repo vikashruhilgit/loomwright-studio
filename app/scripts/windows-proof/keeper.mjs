@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { ask, bringIn, endAll, expect, finish, step } from "../../../windows/linux/proof.mjs";
-import { DATA, LINUX, LOG, PROFILE, RUN_LIST, endHard, hasKey, inLinux, keeper, kernelPid, powershell, running, saveKey, studios, until, whatRuns } from "./studio.mjs";
+import { DATA, LINUX, LOG, PROFILE, RUN_LIST, endHard, hasKey, inLinux, keeper, kernelNow, kernelPid, powershell, running, saveKey, studios, until, whatRuns } from "./studio.mjs";
 
 if (process.platform !== "win32" || process.env.CI === undefined) {
   console.error("This brings a Linux into the computer and starts programs at sign-in, so it runs only on a Windows CI machine.");
@@ -89,9 +89,9 @@ async function check() {
   endHard(keptBy);
   // Studio starts another after 10 seconds, so the next kernel may already be there.
   await step("the log says how it ended", 20, () => until(() => said().includes(`app: the keeper with process ${keptBy} ended (1)`)));
-  await step("the kernel stops with its keeper", 60, () => until(async () => (await kernelPid()) !== fresh.pid));
+  await step("the kernel stops with its keeper", 60, () => until(async () => (await kernelNow()) !== fresh.kernel));
   // Studio is still open, and nobody but Studio starts one here.
-  const first = await step("Studio starts a keeper again by itself", 120, () => running(fresh.pid));
+  const first = await step("Studio starts a keeper again by itself", 120, () => running(fresh.kernel));
   expect("the log says so", said().includes("app: no keeper answers, so one is started (1 of"), true);
   expect("the key saved just before is there", await hasKey(first), true);
   expect("with the same token", first.token === fresh.token, true);
@@ -111,7 +111,7 @@ async function check() {
   const second = spawn(exe, ["keeper"], { stdio: "ignore" });
   expect("a second keeper ends", await step("a second keeper", 30, () => new Promise((done) => second.once("exit", done))), 3);
   expect("one is left", studios().keeper.length, 1);
-  expect("with the same kernel", await kernelPid(), first.pid);
+  expect("with the same kernel", await kernelNow(), first.kernel);
 
   const theirs = secondUser();
   console.log(`  a second user of the PC: ${JSON.stringify(theirs)}`);
@@ -122,19 +122,19 @@ async function check() {
   expect("they can't open the keeper's pipe as their own", theirs.pose, "UnauthorizedAccessException");
   expect("the app is still answered", (await keeper())?.state, "running");
 
-  await inLinux(["kill", "-9", first.pid]);
-  const back = await step("a killed kernel is back", 90, () => running(first.pid));
+  await inLinux(["kill", "-9", await kernelPid()]);
+  const back = await step("a killed kernel is back", 90, () => running(first.kernel));
   expect("with the same token", back.token === first.token, true);
 
   endHard(studios().app[0]);
   await sleep(60_000);
-  expect("a minute after Studio is gone, the same kernel answers", (await running()).pid, back.pid);
+  expect("a minute after Studio is gone, the same kernel answers", (await running()).kernel, back.kernel);
 
   // The keeper is ended the hardest way: what it saved has to be there, and no kernel may be left without a host.
   const listed = /REG_SZ\s+(.*keeper.*)/.exec(execFileSync("reg.exe", ["query", RUN_LIST], { encoding: "utf8" }))?.[1].trim();
   console.log(`  Windows starts at sign-in: ${listed}`);
   endHard(studios().keeper[0]);
-  await step("the kernel stops with its keeper", 60, () => until(async () => (await kernelPid()) === ""));
+  await step("the kernel stops with its keeper", 60, () => until(async () => (await kernelNow()) === ""));
   spawn(listed, { shell: true, stdio: "ignore", detached: true, windowsHide: true }).unref();
   const signedIn = await step("what Windows starts at sign-in brings the kernel up, with no window", 60, () => running());
   expect("no app was opened", studios().app.length, 0);
@@ -142,7 +142,7 @@ async function check() {
 
   // As an update of WSL does. A kernel that ran for less than a minute is started again a minute after its start.
   await finish("wsl.exe", ["--shutdown"]);
-  const again = await step("the kernel is back after Linux was shut down", 120, () => running(`${signedIn.pid} before`));
+  const again = await step("the kernel is back after Linux was shut down", 120, () => running(signedIn.kernel));
   expect("still one keeper", studios().keeper.length, 1);
 
   // As the app does all the time while it is open: Windows refuses to replace a file that is being read.
@@ -156,7 +156,7 @@ async function check() {
     await step(`a keeper starts while its file is being read (${i + 1} of 10)`, 60, () => until(() => { try { return readFileSync(door, "utf8") !== before && studios().keeper.length === 1; } catch { return false; } }));
   }
   readers.forEach((reader) => reader.kill());
-  await step("and the kernel is back", 120, () => running(again.pid));
+  await step("and the kernel is back", 120, () => running(again.kernel));
 
   const { token } = again;
   expect("no file in Linux holds the token", await inLinux(["grep", "-rlF", "-f", "-", "/home", "/tmp", "/var", "/root", "/etc"], { input: `${token}\n`, fine: [0, 1] }), "");

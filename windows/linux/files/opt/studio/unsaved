@@ -3,6 +3,8 @@
 
 Windows asks this before it deletes Studio's Linux, so that the owner is told by name (docs/architecture/windows-installer.md).
 It is started through `closed`, as the user whose home it is. When git can't say, the project is listed as not known.
+Each git command runs in a box of its own, with no network and where nothing can be written: a lane's own copy of a project
+has settings that its run could change, and git obeys them (D321). What it starts reaches neither this program nor another.
 """
 import json
 import os
@@ -12,7 +14,8 @@ import subprocess
 
 HOME = pwd.getpwuid(os.getuid()).pw_dir
 # No program that a project's own settings name for these.
-GIT = ["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"]
+BOX = ["/usr/bin/bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--unshare-all", "--new-session", "--die-with-parent", "--"]
+GIT = [*BOX, "git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"]
 ENV = {"PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"), "HOME": HOME, "LC_ALL": "C.UTF-8", "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"}
 
 

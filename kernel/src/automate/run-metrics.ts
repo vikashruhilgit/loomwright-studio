@@ -22,7 +22,8 @@
 // read is untrusted data; Loomwright's step lines are matched against fixed prefixes, never run or shown as
 // instructions.
 
-import { lstatSync, readFileSync, readdirSync } from "node:fs";
+import { readRunText } from "../fence/read-plain.js";
+import { lstatSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { answeredByOf } from "../approvals/provenance.js";
 import { resolvedPath } from "../protected-paths.js";
@@ -514,7 +515,7 @@ export function readRunFiles(checkout: string, runId: string, meta?: MetaRunRead
   const read = (path: string): string | undefined => {
     try {
       const st = lstatSync(path);
-      return st.isFile() && st.size <= MAX_RUN_FILE_BYTES ? readFileSync(path, "utf8") : undefined;
+      return st.isFile() && st.size <= MAX_RUN_FILE_BYTES ? readRunText(path) : undefined;
     } catch {
       return undefined;
     }

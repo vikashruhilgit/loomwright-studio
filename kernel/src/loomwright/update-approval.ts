@@ -8,8 +8,8 @@
 //
 // The fingerprint that is approved is of the very read those were checked in, so a file that moves in between is refused.
 // It never fails an update: whatever goes wrong here, the update stands and the owner is asked.
-import { readFileSync } from "node:fs";
 import { recordSetupApproval } from "../approvals/setup-state.js";
+import { readRunText } from "../fence/read-plain.js";
 import type { Store } from "../store/store.js";
 import { LOOMWRIGHT_URL, publishedHash } from "./published-release.js";
 import type { PublishedHash } from "./published-release.js";
@@ -45,7 +45,7 @@ export interface UpdatedLoomwright {
   readonly after: string;
 }
 
-const read = (file: string): Record<string, unknown> => JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+const read = (file: string): Record<string, unknown> => JSON.parse(readRunText(file)) as Record<string, unknown>;
 
 /** The commit Claude Code says it installed, when Loomwright comes from its own repository; else undefined. */
 function installedCommit({ installedPluginsPath, knownMarketplacesPath }: PublishedDeps, version: string): string | undefined {
