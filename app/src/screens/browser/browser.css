@@ -649,7 +649,7 @@
   color: var(--ink-secondary);
   font-size: 12px;
 }
-.login-form input {
+.login-input {
   height: 28px;
   padding: 0 9px;
   border: 1px solid var(--border);

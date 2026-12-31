@@ -15,6 +15,7 @@ export async function keptTabsState(sites: SignedInSites): Promise<KeptTabsState
   const locked = sites.locked();
   const { list, trouble, unlisted } = sites.logins();
   const wrong = trouble === undefined ? (unlisted > 0 ? "older" : undefined) : LOST.has(trouble) ? "lost" : "later";
+  // Hidden only where the owner can unlock: with nothing saved there is no lock to open, and the line is the way to undo it (D325).
   return { ready, saved, locked, waiting: sites.waiting(), sites: sites.sites(), ...(never.length > 0 && !(saved && locked) ? { never } : {}), ...(locked ? {} : { logins: list.map(({ id, site, username }) => ({ id, site, username })), ...(wrong === undefined ? {} : { loginsTrouble: wrong }) }) };
 }
 

@@ -147,7 +147,7 @@ describe("the list under the key", () => {
     await look();
     const rows = within(box()).getAllByRole("listitem").map(({ textContent }) => textContent ?? "");
     expect(rows).toHaveLength(3);
-    expect(rows[0]).toMatch(/^Hharbourbooks\.example.*ada\.lind••••••••••ChangeDelete$/);
+    expect(rows[0]).toMatch(/^Hharbourbooks\.example.*ada\.lind ••••••••••ChangeDelete$/);
     expect(rows[1]).toMatch(/^Ffernhill\.example.*no password saved/);
     expect(rows[2]).toMatch(/^Ttidewater\.exampleSigned outOpenmira@tidewater\.example/);
     expect(within(box()).queryByRole("button", { name: /show|add/i })).toBeNull();

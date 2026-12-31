@@ -134,7 +134,7 @@ export function ChangeLogin({ login, busy, off, said, onSave, onCancel }: Change
       </h2>
       <label>
         <span>Username</span>
-        <input type="text" value={username} maxLength={320} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} readOnly={busy} onChange={(event) => setUsername(event.currentTarget.value)} />
+        <input className="login-input" type="text" value={username} maxLength={320} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} readOnly={busy} onChange={(event) => setUsername(event.currentTarget.value)} />
       </label>
       {isOdd(username) ? (
         <p className="login-hidden">
@@ -143,7 +143,7 @@ export function ChangeLogin({ login, busy, off, said, onSave, onCancel }: Change
       ) : null}
       <label>
         <span>Password</span>
-        <input ref={password} type="password" maxLength={1_024} placeholder="New password" autoComplete="off" readOnly={busy} onChange={(event) => setTyped(event.currentTarget.value !== "")} />
+        <input ref={password} className="login-input" type="password" maxLength={1_024} placeholder="New password" autoComplete="off" readOnly={busy} onChange={(event) => setTyped(event.currentTarget.value !== "")} />
       </label>
       {said === undefined ? null : (
         <p className="eye-failed" role="alert">
