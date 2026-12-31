@@ -24,7 +24,7 @@ import type { OwnerBrowser } from "./browser/owner-browser";
 import { createQuitQuestion } from "./browser/quit-question";
 import type { QuitQuestion } from "./browser/quit-question";
 import type { SignedInSites } from "./browser/signed-in";
-import { keptTabsAct, keptTabsAction, keptTabsState, mayHaveOwnTabs, mayKeepSignIns, mayShowPage, setUpBrowser, setUpOwnerBrowser, setUpSignedIn } from "./browser";
+import { keptTabsAct, keptTabsAction, keptTabsState, mayHaveOwnTabs, mayKeepSignIns, mayShowPage, setUpBrowser, setUpOwnerBrowser, setUpSavedLogins, setUpSignedIn, setUpWallet } from "./browser";
 import { CHANNELS, HAS_KEPT_TABS, HAS_OWN_TABS, PLAYS_WINDOWS } from "./channels";
 import { appMenuTemplate, contextMenuTemplate } from "./context-menu";
 import { DEEP_LINK_SCHEME, linkIn, registerDeepLinks } from "./deeplink";
@@ -673,14 +673,23 @@ async function main(): Promise<void> {
   // A screen that turns off without locking. Electron has no event of its own for it.
   if (process.platform === "darwin") systemPreferences.subscribeWorkspaceNotification("NSWorkspaceScreensDidSleepNotification", () => quiet("dark"));
   // The sites the owner stays signed in to lock with the screen (D247).
-  if (ownTabs !== undefined) signedIn = setUpSignedIn(process.env, app.isPackaged, browser, ownTabs);
+  const wallet = setUpWallet(process.env, app.isPackaged);
+  if (ownTabs !== undefined) signedIn = setUpSignedIn(process.env, app.isPackaged, browser, ownTabs, wallet);
+  // The saved logins lock with them (D316). Nothing opens them yet.
+  const logins = setUpSavedLogins(app.isPackaged, wallet);
   if (mayKeepSignIns(app.isPackaged, process.platform)) signedIn?.onChange(() => {
     // Whether it is locked goes along: the names have to go from the window at once, not when the helper has answered.
     if (signedIn !== undefined) send(CHANNELS.keptTabsChanged, { locked: signedIn.locked(), waiting: signedIn.waiting() });
   });
-  for (const away of ["suspend", "lock-screen"] as const) powerMonitor.on(away as "suspend", () => void signedIn?.lock());
+  for (const away of ["suspend", "lock-screen"] as const) powerMonitor.on(away as "suspend", () => {
+    logins.lock();
+    void signedIn?.lock();
+  });
   // Another person sits here now: the tabs don't come back by themselves either.
-  powerMonitor.on("user-did-resign-active", () => void signedIn?.lock(true));
+  powerMonitor.on("user-did-resign-active", () => {
+    logins.lock();
+    void signedIn?.lock(true);
+  });
   createTray({ kernel, showWindow, showBrowser: () => {
       // The menu bar's sign is a task's, so it leads to Wright's tab.
       ownTabs?.act({ do: "wright" });
@@ -693,6 +702,7 @@ async function main(): Promise<void> {
     keeper?.leave();
     browserLink.stop();
     ownTabs?.stop();
+    logins.lock();
     void signedIn?.lock(true);
     voice.stop();
     quiet("stopped");

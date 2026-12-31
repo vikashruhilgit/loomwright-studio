@@ -688,12 +688,16 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, on, idl
   }
   async function signOutOfAll(): Promise<WalletAnswer> {
     shut(true);
+    // A login's question too: deleting the file would wait behind it.
+    wallet.lock(true);
     tabs.end("own");
     voided += 1;
     // In its turn, so that it comes after a file that was already on its way. Not awaited there: the helper may take its time.
     let removed: Promise<WalletAnswer> | undefined;
     const cleared = await inTurn(async () => {
       const upTo = changes;
+      // Again: one may have begun while this waited for its turn.
+      wallet.lock(true);
       removed = wallet.remove(SAVED.item).then((answer) => {
         // Now the file has nothing.
         if (answer.ok) [filed, filedSites, filedList] = [Math.max(filed, upTo), new Set(), new Set()];
