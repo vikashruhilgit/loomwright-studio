@@ -109,7 +109,9 @@ if (process.argv[2] === "first") {
   const two = rows().find((r) => r.lane === "L2");
   const stopped = await stopLane(realStopDeps, LOOMWRIGHT, SHOP, RUN, two, "stop");
   say(["stopped", "removed"].includes(stopped.outcome) && open("pgrep -fc '^sleep 7777$'") === "0", "the owner's stop reaches a lane", JSON.stringify(stopped));
-  say(await until(() => mine().length === 0, 15), "and then nothing of the run is left", `${JSON.stringify(mine())}\n${open("ps -u studio-work -o pid,ppid,etimes,args | cut -c1-200")}`);
+  // Loomwright's own timer after an answer looks minutes later whether the run goes on. Until then the project stays the run's.
+  open("pkill -f '^bash [^ ]*/automate-auto-resume.sh fire '");
+  say(await until(() => mine().length === 0, 15), "but for Loomwright's timer after an answer, nothing of the run is left", `${JSON.stringify(mine())}\n${open("ps -u studio-work -o pid,ppid,etimes,args | cut -c1-200")}`);
 
   store.close();
   signalWork(-daemon.pid, "SIGKILL");
