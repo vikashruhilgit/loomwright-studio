@@ -558,3 +558,15 @@ describe("the per-call deadline", () => {
     expect(SLOW_READ_TIMEOUT_MS).toBeGreaterThan(48_000);
   });
 });
+
+describe("the kernel's other ports in api.json", () => {
+  const where = (info: object): Promise<KernelWhere> => {
+    writeApiInfo({ port: 4317, pid: 77, ...info });
+    return macKernelPlace({ dataDir, readToken: async () => TOKEN, isPidAlive: () => true }).where();
+  };
+  it("are given as they stand there, and none is not the same as not said", async () => {
+    expect(await where({ also: [47253] })).toEqual({ state: "found", port: 4317, also: [47253] });
+    expect(await where({ also: [] })).toEqual({ state: "found", port: 4317, also: [] });
+    for (const info of [{}, { also: null }, { also: "47253" }, { also: [47253, "5"] }, { also: { 0: 1 } }]) expect(await where(info)).toEqual({ state: "found", port: 4317 });
+  });
+});

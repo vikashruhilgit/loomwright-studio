@@ -47,7 +47,8 @@ const KEYCHAIN_READ_TIMEOUT_MS = 10_000;
 export type NoKernel = Exclude<KernelConnectionState, { readonly state: "connected" }>;
 
 /** The port on 127.0.0.1 a kernel should answer on, or why there is none to ask. `found` is not yet "alive". */
-export type FoundKernel = { readonly state: "found"; readonly port: number };
+/** `also`: the ports it listens on beside the API's. Missing where the kernel doesn't say, which is not the same as none. */
+export type FoundKernel = { readonly state: "found"; readonly port: number; readonly also?: readonly number[] };
 export type KernelWhere = FoundKernel | NoKernel;
 
 export interface KernelPlace {
@@ -136,11 +137,11 @@ export function macKernelPlace(deps: MacKernelPlaceDeps): KernelPlace {
       } catch {
         return unreadable;
       }
-      const { port, pid } = (typeof info === "object" && info !== null ? info : {}) as { port?: unknown; pid?: unknown };
+      const { port, pid, also } = (typeof info === "object" && info !== null ? info : {}) as { port?: unknown; pid?: unknown; also?: unknown };
       if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65_535 || typeof pid !== "number" || !Number.isInteger(pid) || pid < 1) return unreadable;
       // Before the token is read or sent: a stale api.json (left by a kill -9) names a dead pid.
       if (!isPidAlive(pid)) return { state: "unreachable", reason: "daemon_not_running" };
-      return { state: "found", port };
+      return { state: "found", port, ...(Array.isArray(also) && also.every((one) => Number.isInteger(one)) ? { also: also as number[] } : {}) };
     },
     token: deps.readToken,
   };

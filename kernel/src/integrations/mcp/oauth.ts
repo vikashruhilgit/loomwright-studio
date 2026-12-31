@@ -45,6 +45,7 @@ import {
 } from "@modelcontextprotocol/sdk/client/auth.js";
 import type { OAuthClientInformationMixed } from "@modelcontextprotocol/sdk/shared/auth.js";
 import { OAuthError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
+import { holdPort } from "../../host/own-ports.js";
 import { McpClientError, guardedFetch, mcpUrlAllowed } from "./client.js";
 import type { McpHttpOptions } from "./client.js";
 import type { McpCredential } from "./credential.js";
@@ -372,6 +373,7 @@ export function createMcpOAuth(deps: McpOAuthDeps = {}): McpOAuth {
         }),
       );
       if (listening === GONE) return { ok: false, error: win.ended ?? "cancelled" };
+      server.once("close", holdPort((server.address() as AddressInfo).port));
     } catch {
       return abort("listener_failed");
     }

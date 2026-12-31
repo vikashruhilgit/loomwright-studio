@@ -6147,13 +6147,13 @@ export interface StudioBridge {
 }
 
 /** Why a page of the owner's isn't there, or why something it asked for didn't happen. Fixed words: never a site's. */
-export const OWN_TAB_REASONS = ["not-web", "private-address", "site-password", "not-found", "bad-certificate", "could-not-load", "stopped", "crashed", "download", "not-a-page", "outside-app", "too-many-tabs", "window", "empty-window", "no-other-browser"] as const;
+export const OWN_TAB_REASONS = ["not-web", "private-address", "site-password", "not-found", "bad-certificate", "could-not-load", "stopped", "crashed", "download", "not-a-page", "outside-app", "too-many-tabs", "window", "empty-window", "no-other-browser", "local-link", "not-local", "studio-address", "studio-unsure", "no-answer"] as const;
 export type OwnTabReason = (typeof OWN_TAB_REASONS)[number];
 export interface OwnTabTrouble {
   readonly reason: OwnTabReason;
   /** There is no page to look at. Otherwise the page is as it was, and this is only said beside it. */
   readonly instead: boolean;
-  /** With `window` alone: where the window would lead, as scheme, site and port. Nothing else of what the page asked for. */
+  /** With `window`: where the window would lead, as scheme, site and port. With `local-link`: the host and port on this computer. Nothing else of what the page asked for. */
   readonly site?: string;
 }
 
@@ -6172,6 +6172,8 @@ export interface OwnTab {
   readonly empty?: true;
   /** It is in the store of the sites the owner stays signed in to. Its page may have moved to another site since. Missing for an ordinary tab. */
   readonly kept?: true;
+  /** Its page comes from a program on this computer (D329). It is in a store of its own, for that one address. */
+  readonly local?: true;
   /** How large its page is drawn, in percent. Missing at 100. */
   readonly zoom?: number;
   /** The owner may just have signed in here: Studio asks whether they want to stay signed in to this host (D325). A guess, and one that a page can bring about for itself. */

@@ -213,6 +213,16 @@ describe("what waits to go", () => {
     return drawn;
   };
 
+  it("of a page from this computer the parts go without its address", async () => {
+    await held(tab({ local: true }));
+    await click(ON.button);
+    await press("Add");
+    await press("Done");
+    await ask("Why?");
+    await press("Send");
+    expect(went()).toEqual([expect.objectContaining({ address: null })]);
+  });
+
   it("each thing can be taken out, the address too, and all of it can be seen as it goes", async () => {
     await added();
     await ask("Why?");

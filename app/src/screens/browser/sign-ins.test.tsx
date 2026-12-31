@@ -114,6 +114,18 @@ describe("the key", () => {
     await draw(NEWS);
     expect(document.querySelectorAll(".key-button, .tab-locked")).toHaveLength(0);
   });
+  it("offers nothing for a page from this computer (D329)", async () => {
+    const DEV = tab(1, "http://localhost:5173/", { local: true });
+    await draw(DEV, NOTHING);
+    expect(document.querySelectorAll(".key-button")).toHaveLength(0);
+    kept = OPEN;
+    acts(() => changed());
+    await settle();
+    fireEvent.click(key());
+    await settle();
+    expect(said()).not.toContain("localhost");
+    expect(within(box()).queryByRole("button", { name: /^Stay signed in/ })).toBeNull();
+  });
   it("is there for a site that is kept but not saved", async () => {
     await look(FERN, { ...OPEN, saved: false, sites: [site("fernhill.example", [2], false), site("oldmill.example", [], false)] });
     expect(within(box()).getByText("Open now, not saved")).toBeTruthy();

@@ -15,6 +15,9 @@ import { bareHost, only } from "./addresses";
 import type { Address, Vet } from "./addresses";
 import type { BrowserReason } from "./types";
 
+/** The ports of every proxy that runs now, Wright's too. */
+export const guardPorts = new Set<number>();
+
 const HOST = "127.0.0.1";
 const USER = "studio";
 const HOP_BY_HOP = new Set(["connection", "keep-alive", "proxy-connection", "proxy-authorization", "proxy-authenticate", "upgrade", "te", "trailer"]);
@@ -110,8 +113,11 @@ export async function startGuardProxy({ vet, onBytes, onRefused }: GuardProxyOpt
   const cut = (): void => {
     for (const socket of sockets) socket.destroy();
   };
+  const { port } = server.address() as AddressInfo;
+  guardPorts.add(port);
+  server.once("close", () => guardPorts.delete(port));
   return {
-    port: (server.address() as AddressInfo).port,
+    port,
     username: USER,
     password,
     cut,

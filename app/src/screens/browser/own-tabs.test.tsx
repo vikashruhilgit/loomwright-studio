@@ -276,8 +276,13 @@ describe("when there is no page", () => {
     expect(within(page.getByTestId("own-trouble")).queryByRole("button")).toBeNull();
   });
 
+  it("a page that tried to open an address of this computer: the line names it and opens nothing", () => {
+    draw({ tabs: [{ ...BOATS, trouble: { reason: "local-link", instead: false, site: "localhost:5173" } }], open: 1 });
+    expect(page.getByTestId("own-note").textContent).toBe("This page tried to open localhost:5173 on your Mac. Studio doesn't let pages do that. To open it, type the address yourself.OK");
+  });
+
   it("there are words for every reason", () => {
-    for (const reason of OWN_TAB_REASONS) expect(troubleText(reason).every((words) => words.length > 5)).toBe(true);
+    for (const reason of OWN_TAB_REASONS) expect(troubleText({ reason }).every((words) => words.length > 5)).toBe(true);
   });
 });
 

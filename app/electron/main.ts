@@ -508,7 +508,7 @@ async function main(): Promise<void> {
         outside: (address) => shell.openExternal(address),
         findBox: createFindBox(join(app.getAppPath(), "dist-electron", "find-preload.cjs"), (contents) => void contents.loadFile(join(app.getAppPath(), "dist", "find.html")).catch(() => undefined), (contents) => addContextMenu(contents, () => window)),
         leave: (how) => (how === "quit" ? app.quit() : how === "hide" ? app.hide() : window?.minimize()),
-      }, () => signedIn)
+      }, () => signedIn, () => place.where())
     : undefined;
   const talkLimits = createTalkLimits(voiceDir);
   const talkTone = createTalkTone(voiceDir);
