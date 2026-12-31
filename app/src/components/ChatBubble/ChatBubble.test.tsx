@@ -213,9 +213,11 @@ describe("ChatBubble sides and edges", () => {
     expect(right).not.toMatch(/var\(--hairline\)/);
   });
 
-  it("caps the bubble at 520px and wraps", () => {
+  it("fits its words, caps an answer at 1100px and the owner's words at 760px, and wraps", () => {
     const bubble = ruleBody(css, ".chat-bubble__bubble");
-    expect(bubble).toMatch(/max-width:\s*520px/);
+    expect(bubble).toMatch(/width:\s*fit-content/);
+    expect(bubble).toMatch(/max-width:\s*min\(100%, 1100px\)/);
+    expect(ruleBody(css, ".chat-bubble--right .chat-bubble__bubble")).toMatch(/max-width:\s*min\(100%, 760px\)/);
     expect(bubble).toMatch(/overflow-wrap:\s*anywhere/);
   });
 

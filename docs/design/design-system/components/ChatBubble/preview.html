@@ -5,7 +5,7 @@
   .turn{display:grid;grid-template-columns:24px 1fr;gap:10px}
   .turn.user{grid-template-columns:1fr;justify-items:end}
   .who{font-size:11px;line-height:14px;color:var(--ink-tertiary);margin-bottom:4px;display:flex;gap:8px}
-  .msg{background:var(--surface);border:1px solid var(--hairline);border-radius:var(--radius-md);padding:10px 14px;max-width:520px}
+  .msg{background:var(--surface);border:1px solid var(--hairline);border-radius:var(--radius-md);padding:10px 14px;width:fit-content;max-width:min(100%,1100px)}
   .user .msg{background:var(--accent-soft);border-color:transparent;color:var(--ink)}
   .msg p{margin:0 0 8px}.msg p:last-child{margin:0}
   .draft{margin-top:10px;border:1px solid var(--hairline);border-radius:var(--radius-md);overflow:hidden;background:var(--ground);font-size:13px;line-height:18px}

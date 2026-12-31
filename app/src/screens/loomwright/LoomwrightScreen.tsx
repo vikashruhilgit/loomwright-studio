@@ -235,7 +235,7 @@ function Cockpit({ api, registry = commandRegistry, pollMs = POLL_MS }: Loomwrig
     <section ref={root} className="loomwright" data-testid="screen-loomwright" data-route={route.kind} aria-label="Loomwright">
       <EarlierReading />
       <ReadOf.Provider value={workspace === null ? "" : String(workspace)}>
-        <div className="loomwright-pad" data-wide={route.kind === "doing" ? "true" : undefined}>{content}</div>
+        <div className="loomwright-pad" data-wide={route.kind === "doing" ? "true" : route.kind === "workspace" && route.tab === "requirements" && route.args.thread !== undefined ? "chat" : undefined}>{content}</div>
       </ReadOf.Provider>
     </section>
   );

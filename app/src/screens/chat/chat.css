@@ -48,12 +48,12 @@
   justify-content: center;
   margin-bottom: var(--space-3);
 }
+/* The thread fills the window; what is read in it stops at the longest line of a bubble. */
 .chat-items {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  max-width: 760px;
-  margin: 0 auto;
+  margin: 0;
   padding: 0;
   list-style: none;
 }
@@ -133,8 +133,6 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
-  max-width: 760px;
-  margin: 0 auto;
 }
 .chat-skeleton-row {
   display: flex;
@@ -154,6 +152,11 @@
   height: 12px;
 }
 
+.chat-card,
+.chat-kernel {
+  box-sizing: border-box;
+  max-width: 1100px;
+}
 .chat-card {
   padding: var(--space-3) var(--space-4);
   border: 1px solid var(--hairline);
