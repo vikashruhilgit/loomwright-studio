@@ -183,9 +183,9 @@ export function recordMessageThread(
  * approvals table by SQL: this module never imports the approvals module.
  */
 export function approvalContinuation(store: Store, approvalId: number, agent: string): { readonly continues: number; readonly threadId: number } | undefined {
-  // An email card (D220) is the kernel's own, and names the session that asked in its payload.
+  // An email card (D220) and the question about a browser task's model (D319) are the kernel's own, and name the session that asked.
   const session = store
-    .prepare<[number], number | null>("SELECT COALESCE(requesting_session, CASE WHEN json_extract(payload_json, '$.source') = 'email-send' THEN json_extract(payload_json, '$.asked_session') END) FROM approvals WHERE id = ?")
+    .prepare<[number], number | null>("SELECT COALESCE(requesting_session, CASE WHEN json_extract(payload_json, '$.source') IN ('email-send', 'browser-model') THEN json_extract(payload_json, '$.asked_session') END) FROM approvals WHERE id = ?")
     .pluck()
     .get(approvalId);
   if (typeof session !== "number") return undefined;

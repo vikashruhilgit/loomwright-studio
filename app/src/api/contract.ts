@@ -33,7 +33,7 @@ export type HttpMethod = "GET" | "POST" | "PUT" | "DELETE";
 export type RouteOrigin =
   | "phase-1"
   | "d267"
-  | "d286" | "d287" | "d292" | "d294" | "d304" | "d313"
+  | "d286" | "d287" | "d292" | "d294" | "d304" | "d313" | "d319"
   | "brain"
   | "notifications"
   | "approvals"
@@ -423,6 +423,7 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "POST", path: "/browser/tasks/:id/stop", origin: "d230" },
   { method: "POST", path: "/browser/ask-wright", origin: "d230" },
   { method: "POST", path: "/browser/read-page", origin: "d230" },
+  { method: "POST", path: "/browser/model-questions/:id/answer", origin: "d319" },
   { method: "POST", path: "/browser/read-parts", origin: "d230" },
   { method: "GET", path: "/power", origin: "d222" },
   { method: "PUT", path: "/power/alerts", origin: "d222" },
@@ -872,6 +873,8 @@ export interface Approval {
   readonly withdrawn_for_discard?: string;
   /** D243: the owner approved it with their phrase, not a press. Present only then. */
   readonly by_voice?: true;
+  /** D319: on the question which model reads the pages, the name of the one the owner picked. */
+  readonly model_picked?: string;
   /** D220: on a decided email card, what became of the email, in the kernel's words. Absent while Studio is still at it, and on every other card. */
   readonly email_send?: EmailSendView;
   /**
@@ -3137,6 +3140,7 @@ export interface ContractRouteMap {
   "POST /browser/tasks/:id/stop": Route<NoQuery, undefined, { readonly stopped: boolean }>;
   "POST /browser/ask-wright": Route<NoQuery, AskWrightBody, AskWrightResponse>;
   "POST /browser/read-page": Route<NoQuery, ReadPageBody, AskWrightResponse>;
+  "POST /browser/model-questions/:id/answer": Route<NoQuery, BrowserModelAnswerBody, BrowserModelAnswerResponse>;
   "POST /browser/read-parts": Route<NoQuery, ReadPartsBody, AskWrightResponse>;
   "GET /standing-answers": Route<StandingAnswersQuery, undefined, StandingAnswersResponse>;
   "POST /standing-answers/:id/revoke": Route<NoQuery, undefined, StandingAnswerResponse>;
@@ -4016,6 +4020,8 @@ export interface HealthKillRecord {
   readonly status: string;
   readonly outcome: HealthKillOutcome | null;
   readonly text: string | null;
+  /** The name of a process that was asked about because it looks stuck. */
+  readonly stuck?: string;
 }
 
 /** One linked parallel run and its hold, as Loomwright's `automate-hold.sh status --json` reads it. Mirrors `kernel/src/health/hold.ts`. */
@@ -4104,6 +4110,10 @@ export interface HealthStuckProcess {
   readonly folder: string | null;
   /** The key of its group. */
   readonly group: string;
+  /** With `pid` and `started_at`, which process a stop is for. Absent, as `kill`, on a kernel that can't stop one. */
+  readonly cmd_hash?: string;
+  /** Whether the owner may ask to stop it, or why not. */
+  readonly kill?: { readonly offered: boolean; readonly why: string };
 }
 
 /** `GET` and `PUT /health/stuck` (D303): the owner's minutes before a process looks stuck. `PUT` is the owner's only. */
@@ -4136,6 +4146,8 @@ export interface HealthKillBody {
   readonly pid: number;
   readonly started_at: IsoTime;
   readonly cmd_hash: string;
+  /** For a process that looks stuck, not a leftover in a saved project. */
+  readonly stuck?: true;
 }
 
 export interface HealthKillResponse {
@@ -7588,6 +7600,47 @@ export interface AskWrightBody {
   /** A part after `?` or `#` was left out, so Wright may see another page. */
   readonly cut: boolean;
 }
+/** D319: the payload of the card that asks which model reads the pages. Mirrors `kernel/src/browser/model-question.ts`. */
+export interface BrowserModelQuestion {
+  readonly source: "browser-model";
+  readonly agent: string;
+  /** The agent's own words: render escaped. */
+  readonly task: string;
+  /** `each_time`: the owner is asked for every task. `other`: they saved a model, and the agent wants the first one here. */
+  readonly why: "each_time" | "other";
+  readonly models: readonly { readonly model: string; readonly name: string; readonly haiku: boolean; readonly as: "suggested" | "saved" | "member" | "listed" }[];
+}
+
+/** D318: the payload of the card that asks before a process that looks stuck is stopped (`kernel/src/health/kill.ts`). */
+export interface StuckCardPayload {
+  readonly source: "health-kill";
+  readonly stuck: true;
+  readonly pid: number;
+  readonly started_at: IsoTime;
+  readonly cmd_hash: string;
+  /** From its command: render escaped, as the folder. */
+  readonly name: string;
+  readonly test: string | null;
+  readonly under_another: boolean;
+  readonly busy_s: number;
+  readonly cpu_s: number;
+  readonly from_start: boolean;
+  readonly folder: string | null;
+  /** The name of the file it runs from: a process can call itself something else. */
+  readonly file?: string | null;
+  readonly age_s: number;
+  readonly loses: string;
+}
+
+/** `POST /browser/model-questions/:id/answer`: a model of the card, by the owner's press. The task starts at once; a 409 leaves the card waiting. */
+export interface BrowserModelAnswerBody {
+  readonly model: string;
+}
+
+export interface BrowserModelAnswerResponse {
+  readonly task: number;
+}
+
 /** D299: `POST /browser/read-page`, the other way: the text of that page, as the owner was shown it. The kernel keeps none of it. */
 export interface ReadPageBody {
   readonly question: string;
