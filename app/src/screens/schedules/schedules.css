@@ -414,6 +414,16 @@
   width: 40%;
 }
 
+/* Beside what is coming up, a window of the usual size leaves the list little room: "Starts" gets more of it. */
+@media (max-width: 1279px) {
+  .schedules-col-waits {
+    width: 34%;
+  }
+  .schedules-col-time {
+    width: 88px;
+  }
+}
+
 /* A narrow window: what is coming up goes under the list. */
 @media (max-width: 1139px) {
   .schedules-split {
@@ -424,9 +434,6 @@
   }
   .schedules-lsec {
     padding: 0 var(--space-3) var(--space-5);
-  }
-  .schedules-col-time {
-    width: 88px;
   }
 }
 
