@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 // How wide the owner's page is drawn (D305): the menu, the chip, the edge, and that nobody but this window learns of it.
-import { act, cleanup, fireEvent, render, screen as page } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen as page, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OwnTab, OwnTabsBridge, StudioBridge } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import type { FakeBridge } from "../../store/fake-bridge";
+import { commandRegistry } from "../../commands/registry";
 import { OwnPage, OwnRow } from "./OwnPage";
 
 const tab = (more: Partial<OwnTab> = {}): OwnTab => ({ id: 1, address: "https://harbourbooks.example/", title: "", loading: false, page: true, back: false, forward: false, trouble: null, ...more });
@@ -167,9 +168,31 @@ it("a press on Stop just as the page got ready doesn't load it again", () => {
   expect(did.mock.calls).toEqual([[{ do: "reload", tab: 1 }]]);
 });
 
-describe("Zoom and Open in my own browser (D314)", () => {
+describe("Find, Zoom and Open in my own browser (D314)", () => {
   const more = async (): Promise<void> => act(async () => void fireEvent.click(page.getByRole("button", { name: "More for this page" })));
   const press = (name: string | RegExp): boolean => fireEvent.click(page.getByRole("button", { name }));
+
+  it("says when a menu lies over Find's box, and when nothing does", async () => {
+    const find = { x: 932, y: 44, width: 260, height: 32 };
+    const place = vi.fn(async () => true);
+    Object.assign(api.ownTabs as object, { place, get: async () => ({ tabs: [tab()], open: 1, keyboard: false, find }) });
+    render(<All />);
+    await waitFor(() => expect(place).toHaveBeenLastCalledWith(expect.anything(), "none", undefined, true));
+    const menu = document.body.appendChild(document.createElement("i"));
+    // Over the place of Find's box and nothing else.
+    document.elementFromPoint = (x, y) => (x > 1_000 && y < 60 && place.mock.calls.length > 0 ? menu : page.queryByTestId("own-page"));
+    await waitFor(() => expect(place.mock.lastCall?.at(3)).toBe(false));
+    menu.remove();
+  });
+
+  it("Find is asked for from the menu and by its key, and not of a page held still", async () => {
+    render(<OwnRow api={api} tab={tab()} />);
+    await more();
+    press(/^Find in this page/);
+    expect(page.queryByTestId("page-menu")).toBeNull();
+    act(() => commandRegistry.list().find(({ id }) => id === "browser.find")?.run());
+    expect(did.mock.calls).toEqual([[{ do: "find", tab: 1 }], [{ do: "find", tab: 1 }]]);
+  });
 
   it("the menu shows the page's size and changes it, and opens the address elsewhere", async () => {
     render(<OwnRow api={api} tab={tab({ zoom: 125 })} />);
