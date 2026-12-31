@@ -348,7 +348,7 @@ export function OwnRow({ api, tab, talk }: { readonly api: StudioBridge; readonl
   const [signedOut, setSignedOut] = useState("");
   if (listIn !== undefined && (listIn !== id || !some)) setListIn(undefined);
   // Not kept for later: they may be signed in there again by then.
-  if (signedOut !== "" && kept.locked) setSignedOut("");
+  if (signedOut !== "" && (kept.locked || kept.sites.some(({ name }) => name === signedOut))) setSignedOut("");
   const offers = api.keptTabs !== undefined && tab.offer !== undefined && tab.offer === host && listIn !== id;
   // The list begins with the same.
   useEffect(() => {

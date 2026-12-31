@@ -210,13 +210,33 @@ describe("the list", () => {
     acts(() => tell({ tabs: [NEWS, tab(3, "https://post.oldmill.example/")], open: 1 }));
     expect(button("Sign out of oldmill.example").disabled).toBe(false);
   });
-  it("rows that move and move back wait all the same", async () => {
+  it("whatever the page in front and its other tabs do, no row moves, waits or goes until the owner asks to see it", async () => {
     await look(NEWS, OPEN, [NEWS]);
-    vi.useFakeTimers();
-    for (const address of ["https://elsewhere.example/", NEWS.address]) acts(() => tell({ tabs: [{ ...NEWS, address }], open: 1 }));
-    expect(button("Sign out of oldmill.example").disabled).toBe(true);
-    acts(() => void vi.advanceTimersByTime(1_000));
-    expect(button("Sign out of oldmill.example").disabled).toBe(false);
+    const rows = () => within(box()).getAllByRole("listitem").map((row) => row.textContent);
+    const [first, before] = [box().querySelector(".sign-ins-here")?.textContent, rows()];
+    const ways: readonly (readonly OwnTab[])[] = [
+      [{ ...NEWS, through: true }],
+      [NEWS, tab(3, "https://post.morningnews.example/")],
+      [NEWS, tab(3, "https://morningnews.example/two")],
+      [{ ...NEWS, address: "https://b.morningnews.example/" }],
+      [{ ...NEWS, page: false }],
+      [{ ...NEWS, address: "https://oldmill.example/" }],
+    ];
+    for (const tabs of ways) {
+      acts(() => tell({ tabs, open: 1 }));
+      const part = box().querySelector<HTMLElement>(".sign-ins-here");
+      expect([part?.textContent, part?.style.height !== "", rows(), button("Sign out of oldmill.example").disabled]).toEqual(["This page has changed. Show it", true, before, false]);
+      acts(() => tell({ tabs: [NEWS], open: 1 }));
+      expect(box().querySelector(".sign-ins-here")?.textContent).toBe(first);
+    }
+    acts(() => tell({ tabs: ways[0] as readonly OwnTab[], open: 1 }));
+    await press("Show it");
+    expect([said().includes("such as Google"), document.activeElement, button("Sign out of oldmill.example").disabled, button("Stay signed in to morningnews.example").disabled]).toEqual([true, box(), true, true]);
+  });
+  it("a page that comes to an ordinary site only now has no part in the box before it is opened again", async () => {
+    await look(FERN);
+    acts(() => tell({ tabs: [NEWS, { ...tab(2, "https://elsewhere.example/") }], open: 2 }));
+    expect(box().querySelector(".sign-ins-here")).toBeNull();
   });
   it("the second click of a double click presses nothing", async () => {
     await look(NEWS);
@@ -252,7 +272,7 @@ describe("the list", () => {
     await press("Sign out of oldmill.example");
     expect([page.queryByText("Signed out of oldmill.example"), within(box()).getByRole("alert").textContent?.includes("may still be signed in")]).toEqual([null, true]);
     await aSecond();
-    answer = () => ({ ok: true });
+    answer = () => ((kept = { ...OPEN, sites: OPEN.sites.filter(({ name }) => name !== "oldmill.example") }), { ok: true });
     await press("Sign out of oldmill.example");
     expect(page.getByText("Signed out of oldmill.example")).toBeTruthy();
     kept = LOCKED;

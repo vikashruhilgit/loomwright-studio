@@ -98,8 +98,8 @@ export interface SignedInSites {
   mayAsk(address: string): Promise<boolean>;
   /** The owner says whether Studio asks about the site of this ordinary tab. False if that didn't work, or holds only until Studio quits. */
   ask(tab: number, host: string, again: boolean): Promise<boolean>;
-  /** The hosts in ordinary tabs where Studio never asks. */
-  neverHere(): Promise<readonly string[]>;
+  /** The hosts in ordinary tabs where Studio never asks, as far as it is known by now. "unreadable": it asks nowhere. */
+  neverHere(): readonly string[] | "unreadable";
   /** Saves again after an answer without `saved`. */
   saveAgain(name: string): Promise<"saved" | "not-saved" | "locked">;
   /** Shows a listed site: its tab if it has one, else a new one. False when there is no room for one. */
@@ -467,22 +467,31 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, never, 
   async function mayAsk(address: string): Promise<boolean> {
     const site = siteAt(address);
     if (!on || never === undefined || site === undefined || listed.some((one) => one.site === site)) return false;
-    return (await look()).ready && !(await never.has(site));
+    return !(await never.has(site)) && (await look()).ready;
   }
   async function ask(tab: number, host: string, again: boolean): Promise<boolean> {
     const address = addressOf(tab) ?? "";
     const site = siteAt(address);
     if (!on || never === undefined || site === undefined || nameAt(address) !== host) return false;
-    return again ? never.remove(site) : never.add(site);
+    // A list that can't be read is given up when the owner says so, and only then.
+    const done = again ? (never.known() === "unreadable" ? never.clear() : never.remove(site)) : never.add(site);
+    return limited(done).catch(() => false);
   }
-  async function neverHere(): Promise<readonly string[]> {
-    if (!on || never === undefined) return [];
-    const hosts = new Map(tabs.tabs("own").flatMap(({ address }) => {
+  let readsNever = false;
+  /** Waits for nothing: the key store may be asking the owner, and the window needs the rest of the answer. */
+  function neverHere(): readonly string[] | "unreadable" {
+    const hosts = on && never !== undefined ? tabs.tabs("own").flatMap(({ address }) => {
       const [name, site] = [nameAt(address), siteAt(address)];
-      return name === undefined || site === undefined ? [] : [[name, site] as const];
-    }));
-    const said = await Promise.all([...hosts].map(async ([name, site]) => ((await never.has(site)) === true ? [name] : [])));
-    return said.flat();
+      return name === undefined || site === undefined ? [] : [{ name, site }];
+    }) : [];
+    if (never === undefined || hosts.length === 0) return [];
+    const list = never.known();
+    if (list === undefined) {
+      if (!readsNever) void never.read().then(tell, () => undefined).finally(() => (readsNever = false));
+      readsNever = true;
+      return [];
+    }
+    return list === "unreadable" ? list : [...new Set(hosts.filter(({ site }) => list.has(site)).map(({ name }) => name))];
   }
 
   /** Where these sites may have stored something. `all` is false when Studio doesn't know every place. */
@@ -749,7 +758,7 @@ export function createSignedInSites({ tabs, jars, publicBrowser, wallet, never, 
         limited(jars.own.empty()).then(() => tabs.emptied("own")),
         limited(publicBrowser.clearProfile()),
         // It tells where the owner has accounts.
-        (never?.clear() ?? Promise.resolve(true)).then((done) => {
+        limited(never?.clear() ?? Promise.resolve(true)).then((done) => {
           if (!done) throw new Error("left");
         }),
       ]);

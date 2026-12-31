@@ -93,7 +93,12 @@ export function createSignInHints({ may, changed, now = () => performance.now() 
     // Without a new address, a closed sign-in form and a counter's cookie would look the same.
     if (siteAt(address) !== seen.site || tab.done === seen.site || set === undefined || set.any <= seen.at || (!seen.on && set.closed <= seen.at)) return;
     seen.looks += 1;
-    if ((await page.ask(STILL_ASKS_SCRIPT)) !== false || !(await may(address))) return;
+    if ((await page.ask(STILL_ASKS_SCRIPT)) !== false) return;
+    if (!(await may(address))) {
+      // It won't be answered differently at the page's next cookie.
+      if (tab.seen === seen) tab.seen = undefined;
+      return;
+    }
     const there = tab.page.address();
     if (tab.seen !== seen || tab.page !== page || there === undefined || siteAt(there) !== seen.site || nameAt(there) !== nameAt(address)) return;
     tab.seen = undefined;

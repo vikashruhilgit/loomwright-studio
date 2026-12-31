@@ -108,10 +108,12 @@ describe("under the key", () => {
       cleanup();
     }
   });
-  it("waits with the button until the owner has seen another site's name", async () => {
+  it("keeps no other site than the one the owner was shown: another has to be asked for, and read", async () => {
     await look(NEWS);
     vi.useFakeTimers();
     acts(() => tell({ tabs: [{ ...NEWS, address: "https://bank.example/" }, FERN], open: 1 }));
+    expect(within(box()).queryByRole("button", { name: /^Stay/ })).toBeNull();
+    fireEvent.click(button("Show it"));
     expect(button("Stay signed in to bank.example").disabled).toBe(true);
     acts(() => void vi.advanceTimersByTime(1_000));
     expect([button("Stay signed in to bank.example").disabled, did]).toEqual([false, []]);
@@ -181,6 +183,12 @@ describe("under the key", () => {
     await done({ ok: true, unsaved: true });
     expect(toasts().at(-1)).toBe("Your sign-in isn't saved.");
   });
+  it("says when the list of those sites can't be read, and gives it up at the owner's word", async () => {
+    await look(NEWS, { ...OPEN, never: "unreadable" });
+    expect(said()).toContain("Studio can't read your list of \"Never\" sites, so it asks nowhere.");
+    await press("Forget that list");
+    expect(did).toEqual([{ do: "ask-again", tab: 1, host: "morningnews.example" }]);
+  });
   it("undoes \"Never for this site\"", async () => {
     await look(NEWS, { ...OPEN, never: ["morningnews.example"] });
     expect(said()).toContain("Studio doesn't ask here after a sign-in.");
@@ -217,6 +225,23 @@ describe("the question that comes by itself", () => {
     await aSecond();
     await choose("Stay signed in");
     expect([did, asked]).toEqual([[{ do: "keep", tab: 1, host: "morningnews.example" }], [NOT_NOW]]);
+  });
+  it("waits when what it says of the press has just changed", async () => {
+    await draw(ASKS);
+    await aSecond();
+    acts(() => tell({ tabs: [{ ...ASKS, through: true }], open: 1 }));
+    await choose("Stay signed in");
+    expect(did).toEqual([]);
+    await aSecond();
+    await choose("Stay signed in");
+    expect(did).toHaveLength(1);
+  });
+  it("gives the keyboard to the key when it was in the question", async () => {
+    await draw(ASKS);
+    await aSecond();
+    within(offer()).getByRole("button", { name: "Not now" }).focus();
+    await choose("Not now");
+    expect(document.activeElement).toBe(key());
   });
   it("never for this site", async () => {
     await draw(ASKS);

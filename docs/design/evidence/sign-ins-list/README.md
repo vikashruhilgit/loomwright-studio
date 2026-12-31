@@ -10,6 +10,7 @@ Drawn from the real components with made-up sites. They follow the pictures the 
 | `first` | Under the key with nothing kept yet |
 | `thissite` | The page in front, then every kept site |
 | `warnings` | Everything that staying signed in can bring along, at once, while the others are locked |
+| `changed` | The page in front has changed since the box was opened: the rows stay where they are |
 | `never` | A site where the owner said "Never for this site" |
 | `small` | The smallest window |
 | `phone` | The smallest window with a page at a phone's width |

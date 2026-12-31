@@ -96,7 +96,8 @@ function copyOf(api: StudioBridge): Copy {
         api.keptTabs.onChange((lock) => {
           // The names go at once. The rest waits for the answer.
           if (lock.locked) {
-            copy.now = { ...copy.now, ...lock, sites: [] };
+            const { never: _never, ...now } = copy.now;
+            copy.now = { ...now, ...lock, sites: [] };
             const { said } = copy.work;
             if (said !== undefined) copy.work = { ...copy.work, said: { ...said, words: said.locked } };
             const open = new Set(menubarActions.getSnapshot().toasts.map(({ id }) => id));

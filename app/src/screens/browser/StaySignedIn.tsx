@@ -3,7 +3,7 @@
 //
 // That somebody signed in is a guess, which a page can bring about for itself. So all that is said is the host of the page's own
 // address, and nothing happens without the owner's press.
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import type { KeptTabsAction, KeptTabsState, OwnTab, StudioBridge } from "../../api/contract";
 import { siteAt } from "../../api/whose-site";
@@ -12,7 +12,7 @@ import { Glyph } from "../../components/Glyph";
 import { WORDS } from "../../platform/words";
 import { LIST, pressKept, useKeptTabs, useKeptWork } from "./kept-tabs";
 import { act, siteOf, useOwnTabs } from "./own-tabs";
-import { onlyFirst } from "./popup";
+import { onlyFirst, useUnread } from "./popup";
 
 /** The question goes by itself after this, unless the owner is at it. The key stays. */
 const GOES_MS = 30_000;
@@ -30,43 +30,78 @@ export function Letter({ name }: { readonly name: string }) {
   );
 }
 
-/** What it brings along, each only where it does. */
-function Brings({ api, tab, kept }: { readonly api: StudioBridge; readonly tab: OwnTab; readonly kept: KeptTabsState }): ReactNode {
-  const { tabs } = useOwnTabs(api);
+/** What the page in front, and the owner's other tabs, say of staying signed in there. Pages can change all of it. */
+export interface Front {
+  readonly host: string;
+  /** Another tab is at the same host, and goes along. */
+  readonly others: boolean;
+  /** The site, if a tab at another host of it is signed out. */
+  readonly apart: string | null;
+  readonly through: boolean;
+}
+export function frontOf(tab: OwnTab, tabs: readonly OwnTab[]): Front {
   const host = hostOf(tab);
-  const others = tabs.some((one) => one.id !== tab.id && one.kept !== true && hostOf(one) === host);
   // Keeping empties the whole site out of the ordinary tabs, but takes only this address along.
   const whole = siteAt(tab.address);
-  const apart = whole !== undefined && tabs.some((one) => one.kept !== true && siteOf(one.address) !== host && siteAt(one.address) === whole);
+  return {
+    host,
+    others: tabs.some((one) => one.id !== tab.id && one.kept !== true && hostOf(one) === host),
+    apart: whole !== undefined && tabs.some((one) => one.kept !== true && siteOf(one.address) !== host && siteAt(one.address) === whole) ? whole : null,
+    through: tab.through === true,
+  };
+}
+
+/** What it brings along, each only where it does. */
+function Brings({ front, kept }: { readonly front: Front; readonly kept: KeptTabsState }): ReactNode {
   return (
     <>
       <p>
-        {others ? "Your tabs of this site load once more" : "The page loads once more"}.{kept.locked && kept.saved ? " Your finger is asked first." : ""}
+        {front.others ? "Your tabs of this site load once more" : "The page loads once more"}.{kept.locked && kept.saved ? " Your finger is asked first." : ""}
       </p>
-      {apart ? (
+      {front.apart !== null ? (
         <p>
-          Your other tabs of <b>{whole}</b> will be signed out. Save what you typed there first.
+          Your other tabs of <b>{front.apart}</b> will be signed out. Save what you typed there first.
         </p>
       ) : null}
-      {tab.through === true ? <p>If you signed in through another site, such as Google, someone at your computer may get back in through it without your finger.</p> : null}
+      {front.through ? <p>If you signed in through another site, such as Google, someone at your computer may get back in through it without your finger.</p> : null}
     </>
   );
 }
 
-/** The page in front, at the top of the box under the key. */
-export function ThisSite({ api, tab, kept, busy, off, press }: { readonly api: StudioBridge; readonly tab: OwnTab; readonly kept: KeptTabsState; readonly busy: string | undefined; readonly off: boolean; readonly press: (action: KeptTabsAction) => void }) {
-  const host = hostOf(tab);
+/**
+ * The page in front, at the top of the box under the key. Everything below it stands where it stood, whatever a page does: `front` is as
+ * the owner was shown it, and once the page has changed, this says so at the same height until they ask for it.
+ */
+export function ThisSite({ tab, front, changed, onShow, kept, busy, off, press }: { readonly tab: number; readonly front: Front; readonly changed: boolean; readonly onShow: () => void; readonly kept: KeptTabsState; readonly busy: string | undefined; readonly off: boolean; readonly press: (action: KeptTabsAction) => void }) {
+  const { host } = front;
+  const part = useRef<HTMLElement>(null);
+  const height = useRef<number | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (!changed) height.current = part.current?.getBoundingClientRect().height;
+  });
+  if (changed)
+    return (
+      <section ref={part} className="sign-ins-here sign-ins-changed" aria-label="This page" style={{ height: height.current }}>
+        <p>
+          This page has changed.{" "}
+          <button type="button" className="sign-ins-link" onClick={onShow}>
+            Show it
+          </button>
+        </p>
+      </section>
+    );
   if (!kept.ready)
     return (
-      <section className="sign-ins-here" aria-label="This page">
+      <section ref={part} className="sign-ins-here" aria-label="This page">
         <h2>Keeping a sign-in needs Touch ID</h2>
         <div className="sign-ins-brings">
           <p>Set it up in {WORDS.settingsApp}. Until then sites forget you when you quit Studio.</p>
         </div>
       </section>
     );
+  const lost = kept.never === "unreadable";
   return (
-    <section className="sign-ins-here" aria-label="This page">
+    <section ref={part} className="sign-ins-here" aria-label="This page">
       <div className="sign-ins-one">
         <Letter name={host} />
         <div className="sign-ins-site">
@@ -75,17 +110,17 @@ export function ThisSite({ api, tab, kept, busy, off, press }: { readonly api: S
           </span>
           <span className="eye-quiet">Forgotten when you quit Studio</span>
         </div>
-        <Button variant="primary" aria-label={`Stay signed in to ${host}`} loading={busy === "keep"} disabled={off && busy !== "keep"} onClick={() => press({ do: "keep", tab: tab.id, host })}>
+        <Button variant="primary" aria-label={`Stay signed in to ${host}`} loading={busy === "keep"} disabled={off && busy !== "keep"} onClick={() => press({ do: "keep", tab, host })}>
           Stay signed in
         </Button>
       </div>
       <div className="sign-ins-brings">
-        <Brings api={api} tab={tab} kept={kept} />
-        {kept.never?.includes(host) === true ? (
+        <Brings front={front} kept={kept} />
+        {lost || kept.never?.includes(host) === true ? (
           <p>
-            Studio doesn&apos;t ask here after a sign-in.{" "}
-            <button type="button" className="sign-ins-link" disabled={off} onClick={() => press({ do: "ask-again", tab: tab.id, host })}>
-              Ask again
+            {lost ? `Studio can't read your list of "Never" sites, so it asks nowhere.` : "Studio doesn't ask here after a sign-in."}{" "}
+            <button type="button" className="sign-ins-link" disabled={off} onClick={() => press({ do: "ask-again", tab, host })}>
+              {lost ? "Forget that list" : "Ask again"}
             </button>
           </p>
         ) : null}
@@ -99,13 +134,22 @@ export function StayOffer({ api, tab, button }: { readonly api: StudioBridge; re
   const box = useRef<HTMLDivElement>(null);
   const kept = useKeptTabs(api);
   const work = useKeptWork(api);
+  const { tabs } = useOwnTabs(api);
   const { id } = tab;
-  const host = hostOf(tab);
+  const front = frontOf(tab, tabs);
+  const { host } = front;
+  /** What it says of the press has only just changed. */
+  const unread = useUnread(JSON.stringify([front, kept.locked && kept.saved]));
   const came = useRef(-Infinity);
   const asks = work.busy?.from?.place === LIST && work.busy.from.tab?.id === id ? work.busy.action.do : undefined;
   const busy = useRef(false);
   useEffect(() => void (busy.current = asks !== undefined), [asks]);
   const notNow = useCallback((): void => act(api, { do: "not-now", tab: id }), [api, id]);
+  /** The keyboard was in the question, which is about to go. */
+  const leave = (): void => {
+    notNow();
+    (button.current ?? document.querySelector<HTMLElement>(".page-more"))?.focus();
+  };
   useEffect(() => {
     came.current = performance.now();
     const early = (): boolean => performance.now() - came.current < NOT_YET_MS;
@@ -125,9 +169,9 @@ export function StayOffer({ api, tab, button }: { readonly api: StudioBridge; re
   const press = (action: KeptTabsAction): void => {
     if (performance.now() - came.current < NOT_YET_MS || work.busy !== undefined || work.leaving === true) return;
     // Whatever comes of it is said in a message, so the question has done its part.
-    void pressKept(api, action, { place: LIST, tab, kept, host }).then(notNow);
+    void pressKept(api, action, { place: LIST, tab, kept, host }).then(() => (document.activeElement === document.body || box.current?.contains(document.activeElement) === true ? leave() : notNow()));
   };
-  const off = work.leaving === true || (work.busy !== undefined && asks === undefined);
+  const off = unread || work.leaving === true || (work.busy !== undefined && asks === undefined);
   return (
     <div
       ref={box}
@@ -140,8 +184,7 @@ export function StayOffer({ api, tab, button }: { readonly api: StudioBridge; re
       onKeyDown={(event) => {
         if (event.key !== "Escape" || asks !== undefined) return;
         event.stopPropagation();
-        notNow();
-        button.current?.focus();
+        leave();
       }}
     >
       <div className="sign-ins-one">
@@ -149,7 +192,7 @@ export function StayOffer({ api, tab, button }: { readonly api: StudioBridge; re
         <h2 title={host}>
           Stay signed in to <bdi>{host}</bdi>?
         </h2>
-        <button type="button" className="own-row-button" aria-label="Close" title="Close" disabled={asks !== undefined} onClick={notNow}>
+        <button type="button" className="own-row-button" aria-label="Close" title="Close" disabled={asks !== undefined} onClick={leave}>
           <Glyph className="own-row-glyph">
             <path d="M18 6 6 18M6 6l12 12" />
           </Glyph>
@@ -157,13 +200,13 @@ export function StayOffer({ api, tab, button }: { readonly api: StudioBridge; re
       </div>
       <div className="sign-ins-brings">
         <p>Locked on this {WORDS.computer}. Only your finger opens it.</p>
-        <Brings api={api} tab={tab} kept={kept} />
+        <Brings front={front} kept={kept} />
       </div>
       <div className="stay-acts">
-        <Button size="row" variant="primary" loading={asks === "keep"} disabled={off || asks === "never"} onClick={() => press({ do: "keep", tab: id, host })}>
+        <Button size="row" variant="primary" loading={asks === "keep"} disabled={(off && asks !== "keep") || asks === "never"} onClick={() => press({ do: "keep", tab: id, host })}>
           Stay signed in
         </Button>
-        <Button size="row" disabled={asks !== undefined} onClick={notNow}>
+        <Button size="row" disabled={asks !== undefined} onClick={leave}>
           Not now
         </Button>
         <button type="button" className="sign-ins-link" disabled={off || asks !== undefined} onClick={() => press({ do: "never", tab: id, host })}>

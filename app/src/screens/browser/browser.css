@@ -509,6 +509,17 @@
 .sign-ins-link:hover:not(:disabled) {
   text-decoration: underline;
 }
+.sign-ins-changed {
+  display: grid;
+  align-content: center;
+  padding: 0 12px;
+  overflow: hidden;
+  color: var(--ink-secondary);
+  font-size: 12px;
+}
+.sign-ins-changed .sign-ins-link {
+  color: var(--accent);
+}
 /* Many sites scroll, and what stands above and below them stays. */
 .sign-ins .sign-ins-list {
   flex: 0 1 auto;

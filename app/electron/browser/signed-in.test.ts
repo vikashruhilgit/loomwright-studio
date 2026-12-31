@@ -80,6 +80,8 @@ function setUp(saved?: readonly JarCookie[], sitesSaved: readonly (typeof SHOP)[
   };
   const sitesNever = new Set<string>();
   const never = {
+    known: vi.fn((): ReadonlySet<string> | "unreadable" | undefined => sitesNever),
+    read: vi.fn(async (): Promise<unknown> => undefined),
     has: vi.fn(async (site: string) => sitesNever.has(site)),
     add: vi.fn(async (site: string) => (sitesNever.add(site), true)),
     remove: vi.fn(async (site: string) => (sitesNever.delete(site), true)),
@@ -464,8 +466,8 @@ describe("asking by itself", () => {
     // While they are locked it can't know that the shop is kept.
     expect([await sites.mayAsk("https://www.bank.test/in"), await sites.mayAsk("https://shop.test/"), await sites.mayAsk("about:blank")]).toEqual([true, true, false]);
     await sites.unlock();
-    expect([await sites.mayAsk("https://post.shop.test/"), await sites.ask(1, "bank.test", false), await sites.mayAsk("https://post.bank.test/"), await sites.neverHere()]).toEqual([false, true, false, ["bank.test"]]);
-    expect([await sites.ask(1, "bank.test", true), await sites.mayAsk("https://www.bank.test/in"), await sites.neverHere()]).toEqual([true, true, []]);
+    expect([await sites.mayAsk("https://post.shop.test/"), await sites.ask(1, "bank.test", false), await sites.mayAsk("https://post.bank.test/"), sites.neverHere()]).toEqual([false, true, false, ["bank.test"]]);
+    expect([await sites.ask(1, "bank.test", true), await sites.mayAsk("https://www.bank.test/in"), sites.neverHere()]).toEqual([true, true, []]);
     wallet.state.mockResolvedValue({ ready: false, why: "no-finger", items: ["signed-in"] } as never);
     expect(await sites.mayAsk("https://www.bank.test/in")).toBe(false);
   });
@@ -486,6 +488,43 @@ describe("asking by itself", () => {
     never.clear.mockResolvedValueOnce(false);
     expect([await sites.signOutOfEverything(), sitesNever.size]).toEqual([{ ok: false, why: "failed" }, 1]);
     expect([await sites.signOutOfEverything(), sitesNever.size]).toEqual([{ ok: true }, 0]);
+  });
+});
+
+describe("a key store that waits for the owner", () => {
+  it("holds up neither the window's answer nor signing out of everything, and its answer is told once it comes", async () => {
+    const { sites, visit, never, sitesNever, file } = setUp([cookie()]);
+    visit(1, "https://bank.test/", "bank.test");
+    const told = vi.fn();
+    sites.onChange(told);
+    const { until, now } = later();
+    never.known.mockReturnValue(undefined);
+    never.read.mockReturnValue(until);
+    never.clear.mockReturnValueOnce(new Promise(() => undefined));
+    expect([sites.neverHere(), sites.neverHere(), never.read.mock.calls.length]).toEqual([[], [], 1]);
+    never.known.mockReturnValue(sitesNever.add("bank.test"));
+    now();
+    await settle();
+    expect([told.mock.calls.length > 0, sites.neverHere()]).toEqual([true, ["bank.test"]]);
+    never.add.mockReturnValueOnce(new Promise(() => undefined));
+    const adds = sites.ask(1, "bank.test", false);
+    const out = sites.signOutOfEverything();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect([await adds, await out, file()]).toEqual([false, { ok: false, why: "failed" }, undefined]);
+    expect(await sites.signOutOfEverything()).toEqual({ ok: true });
+  });
+  it("a list that can't be read is said, and given up only at the owner's word", async () => {
+    const { sites, visit, never } = setUp();
+    expect(sites.neverHere()).toEqual([]);
+    visit(1, "https://bank.test/", "bank.test");
+    never.known.mockReturnValue("unreadable");
+    expect([sites.neverHere(), await sites.ask(1, "bank.test", false), never.clear.mock.calls.length]).toEqual(["unreadable", true, 0]);
+    expect([await sites.ask(1, "bank.test", true), never.clear.mock.calls.length]).toEqual([true, 1]);
+  });
+  it("the helper isn't started for a site on that list", async () => {
+    const { sites, sitesNever, wallet } = setUp();
+    sitesNever.add("bank.test");
+    expect([await sites.mayAsk("https://bank.test/"), wallet.state.mock.calls.length]).toEqual([false, 0]);
   });
 });
 

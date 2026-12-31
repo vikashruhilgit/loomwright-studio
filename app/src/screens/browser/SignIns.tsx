@@ -12,7 +12,7 @@ import { FINGER, HIDDEN } from "./glyphs";
 import { KEY, LIST, LOCK, anyKept, lookAgain, popupAt, popupGone, pressKept, useKeptTabs, useKeptWork } from "./kept-tabs";
 import { siteOf, useOwnTabs } from "./own-tabs";
 import { onlyFirst, usePressBeside, useUnread } from "./popup";
-import { Letter, ThisSite, hostOf } from "./StaySignedIn";
+import { Letter, ThisSite, frontOf } from "./StaySignedIn";
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -71,9 +71,15 @@ export function SignInsBox({ api, tab, button, onClose: close, onSignedOut }: Bo
   const mine = work.busy?.from?.place === LIST ? work.busy : undefined;
   const kept = state.locked ? state : (mine?.from?.kept ?? state);
   const { locked, sites } = kept;
-  const front = mine?.from?.tab ?? tab;
-  const host = hostOf(front);
-  const here = front.kept !== true && host !== "" && !sites.some(({ name }) => siteAt(`https://${name}/`) === siteAt(front.address));
+  // The page in front is shown as it was when the owner opened the box, or last pressed something here. A page could move the rows otherwise.
+  const front = frontOf(tab, tabs);
+  const here = tab.kept !== true && front.host !== "" && !sites.some(({ name }) => siteAt(`https://${name}/`) === siteAt(tab.address));
+  const now = here ? JSON.stringify(front) : "";
+  const turn = `${locked} ${mine === undefined}`;
+  const [taken, setTaken] = useState({ now, front, turn });
+  // Only the owner makes a tab a kept one.
+  if (taken.turn !== turn || (tab.kept === true && taken.now !== "" && mine === undefined)) setTaken(mine === undefined ? { now, front, turn } : { ...taken, turn });
+  const { host } = taken.front;
   const some = anyKept(kept);
   const leaving = work.leaving === true;
   const any = work.busy !== undefined || leaving;
@@ -106,9 +112,8 @@ export function SignInsBox({ api, tab, button, onClose: close, onSignedOut }: Bo
   };
   const waits = any && mine === undefined;
   // Whatever moves the rows can bring another site under the mouse, and "Lock now" comes where "Unlock" was.
-  const moved = useUnread(JSON.stringify([sites.map(({ name }) => name), here && host, waits, work.said?.at]));
+  const moved = useUnread(JSON.stringify([sites.map(({ name }) => name), taken.now, kept.ready, kept.never, waits, work.said?.at]));
   const turned = useUnread(String(locked));
-  const unread = useUnread(host);
 
   return (
     <div
@@ -141,7 +146,7 @@ export function SignInsBox({ api, tab, button, onClose: close, onSignedOut }: Bo
         </div>
       ) : (
         <>
-          {here ? <ThisSite api={api} tab={front} kept={kept} busy={mine?.action.do} off={any || unread || turned} press={press} /> : null}
+          {taken.now === "" ? null : <ThisSite tab={tab.id} front={taken.front} changed={mine === undefined && taken.now !== now} onShow={() => (box.current?.focus(), setTaken({ now, front, turn }))} kept={kept} busy={mine?.action.do} off={any || moved || turned} press={press} />}
           {some ? <div className="sign-ins-top">
             <div>
               <h2>{locked ? "Sign-ins are locked" : "Sign-ins"}</h2>

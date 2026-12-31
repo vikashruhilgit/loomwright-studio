@@ -6214,8 +6214,8 @@ export interface KeptTabsState extends KeptTabsLock {
   readonly saved: boolean;
   /** None while locked. */
   readonly sites: readonly KeptSite[];
-  /** The hosts in the owner's ordinary tabs where Studio doesn't ask, because they said "Never for this site". None while saved sign-ins are locked. */
-  readonly never?: readonly string[];
+  /** The hosts in the owner's ordinary tabs where Studio doesn't ask, because they said "Never for this site". None while saved sign-ins are locked. "unreadable": that list can't be read, so Studio asks nowhere. */
+  readonly never?: readonly string[] | "unreadable";
 }
 export type KeptTabsAction =
   /** `host`: the site's name as the owner saw it when they pressed. */

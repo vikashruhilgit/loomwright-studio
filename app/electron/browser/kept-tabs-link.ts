@@ -5,7 +5,7 @@ import type { SignedInSites } from "./signed-in";
 
 export async function keptTabsState(sites: SignedInSites): Promise<KeptTabsState> {
   const { ready, saved } = await sites.look();
-  const never = await sites.neverHere();
+  const never = sites.neverHere();
   const locked = sites.locked();
   return { ready, saved, locked, waiting: sites.waiting(), sites: sites.sites(), ...(never.length > 0 && !(saved && locked) ? { never } : {}) };
 }

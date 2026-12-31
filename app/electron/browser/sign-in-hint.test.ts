@@ -146,6 +146,13 @@ describe("the question", () => {
     await slow.wait();
     expect([never.offer(), slow.offer()]).toEqual([undefined, undefined]);
   });
+  it("isn't thought about again and again where Studio may not ask", async () => {
+    const may = vi.fn(async () => false);
+    const it = setUp({ may });
+    await signIn(it);
+    for (let n = 0; n < 20; n += 1) (it.hints.cookie("shop.test", true), await it.wait(700));
+    expect(may).toHaveBeenCalledTimes(1);
+  });
   it("a page that keeps setting cookies isn't asked on and on, and one nobody typed in is never asked", async () => {
     const it = setUp();
     it.hints.cookie("shop.test", true);

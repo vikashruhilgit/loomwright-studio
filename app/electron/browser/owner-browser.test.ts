@@ -3362,7 +3362,23 @@ describe("noticing a sign-in", () => {
     expect(tab()?.through).toBeUndefined();
     arrives(page, "https://shop.example/account");
     expect(tab()?.through).toBe(true);
+    // Also after an address the owner typed, and from another tab: the sign-in is the same.
+    browser.act({ do: "open", tab: browser.state().open, words: "https://shop.example/basket" });
+    arrives(page, "https://shop.example/basket");
+    expect(tab()?.through).toBe(true);
     await at("https://shop.example/");
-    expect(tab(0)?.through).toBeUndefined();
+    expect([tab(0)?.through, tab(1)?.through]).toEqual([undefined, true]);
+    await at("https://bank.example/");
+    expect(tab(2)?.through).toBeUndefined();
+  });
+  it("and that a window it opened and can reach went to another site", async () => {
+    const page = await at(SHOP);
+    page.emit("input-event", {}, { type: "mouseUp" });
+    page.openHandler({ referrer: { url: SHOP, policy: "strict-origin-when-cross-origin" }, url: "https://login.example/", disposition: "background-tab" } as never);
+    const popup = electron.made.at(-1) as Contents;
+    expect(popup).not.toBe(page);
+    arrives(popup, "https://login.example/");
+    await wait(10);
+    expect(tab()?.through).toBe(true);
   });
 });

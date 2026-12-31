@@ -320,6 +320,8 @@ interface Tab {
   brought: boolean;
   /** Every address it was at that way, each as a short sum: a page can make them long and many. Going back to one doesn't make it the owner's, nor the site's own. */
   readonly strange: Set<string>;
+  /** The site whose page opened it and can reach it. */
+  opener?: string | undefined;
 }
 
 /** There is no address in it yet, or no longer. It is never shown: what stands in it didn't come from the web, so it has none of what Studio adds to a page. */
@@ -431,13 +433,12 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
     hintTabs.set(page, known);
     return known;
   }
-  /** Whether its sign-in may have gone through another site, as `signed-in.ts` counts it. */
-  function wentThrough({ visits, address }: Tab): boolean {
-    const site = siteAt(address);
-    const been = [...visits].filter(([, visit]) => visit.before !== true);
-    const since = Math.min(...been.filter(([host]) => siteOf(host) === site).map(([, { first }]) => first));
-    return been.some(([host, { last }]) => siteOf(host) !== site && last > since);
-  }
+  /**
+   * The sites from which an ordinary tab went on to another one, or a window did that they opened and can reach. A sign-in there may have
+   * gone through that other site. It is remembered for the site and not for the tab: the owner may keep it from another tab, or type an address first.
+   */
+  const through = new Set<string>();
+  const wentThrough = ({ address }: Tab): boolean => through.has(siteAt(address) ?? "") || through.size > mostPlaces;
 
   const byId = (id: unknown): Tab | undefined => tabs.find((tab) => tab.id === id);
   const byContents = (contentsId: number | undefined): Tab | undefined => tabs.find((tab) => tab.page !== undefined && tab.page.id === contentsId);
@@ -694,6 +695,11 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
   function visited(tab: Tab, host: string, turn: number): void {
     const earlier = tab.visits.get(host);
     const known = earlier === undefined || earlier.before === true ? { first: turn, last: turn } : earlier;
+    if (hints !== undefined && tab.store === stores.own && through.size <= mostPlaces) {
+      const site = siteOf(host);
+      for (const [other, { before }] of tab.visits) if (before !== true && siteOf(other) !== site) through.add(siteOf(other));
+      if (tab.opener !== undefined && tab.opener !== site) through.add(tab.opener);
+    }
     if (tab.visits.has(host) || tab.visits.size <= mostPlaces) tab.visits.set(host, { first: Math.min(known.first, turn), last: Math.max(known.last, turn) });
   }
 
@@ -1255,6 +1261,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
         opener.led ||= from !== undefined;
         const tab = addTab(stores.own, after, disposition !== "background-tab", EMPTY.test(url) ? "" : url);
         tab.loading = true;
+        if (from !== undefined) tab.opener = siteAt(from.contents.getURL());
         if (tab.address !== "") {
           // A site can leave its name out, so this isn't remembered before it is known who sent it.
           tab.brought = crosses(referrer.url, url);
@@ -1536,6 +1543,7 @@ export function createOwnerBrowser({ window: studio, tell, menu, search, outside
     if (going.length > 0) changed();
   }
   function endStore(store: Store): void {
+    if (store === stores.own) through.clear();
     store.ends += 1;
     closeAll((tab) => tab.store === store, () => {
       store.running?.close();
