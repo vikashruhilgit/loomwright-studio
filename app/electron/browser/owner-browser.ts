@@ -153,7 +153,7 @@ export interface OwnerBrowser {
   readonly dropAnswers: (store: TabStore, theirs: (host: string) => boolean) => void;
   /** Loads the tab's address again in the other store, as a new page. */
   readonly move: (tab: number, into: TabStore) => void;
-  /** Adds a tab behind the others that loads its address once the owner picks it. Its id, or undefined when there is no room. */
+  /** Adds a tab behind the others that loads its address once the owner picks it. Its id, "no-room" when there are too many tabs, or undefined when the address is never opened here. */
   readonly wait: (address: string, led?: Led) => number | "no-room" | undefined;
   /** Closes these tabs together. */
   readonly close: (tabs: readonly number[]) => void;
