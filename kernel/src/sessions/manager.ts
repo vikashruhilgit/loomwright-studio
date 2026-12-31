@@ -84,7 +84,7 @@ import { platformFence } from "../fence/index.js";
 import type { Fence } from "../fence/index.js";
 import { credentialByPipe } from "./credential-pipe.js";
 import { POWERSHELL_TOOL, unreadableFolder } from "./windows-names.js";
-import { SESSION_UNFENCED_EVENT, canRunCommands, fenceLaunch } from "./session-fence.js";
+import { SESSION_UNFENCED_EVENT, canRunCommands, fenceLaunch, projectBoxLaunch } from "./session-fence.js";
 import type { FencedLaunch } from "./session-fence.js";
 import { readFenceSetting } from "../fence/setting.js";
 import { UNSEEN, inTheWay, notNow, openRuns, projectBusy, projectFolders, runningPrograms } from "./project-hold.js";
@@ -1110,12 +1110,14 @@ export class SessionManager {
   readonly #runningPrograms: () => readonly RunningFor[];
   readonly #apiPort: (() => number | undefined) | undefined;
   readonly #runNotes: SessionManagerOptions["runNotes"];
+  readonly #projectBox: SessionManagerOptions["projectBox"];
 
   constructor(options: SessionManagerOptions, deps: SessionManagerDeps = {}) {
     this.#fence = deps.fence ?? (deps.spawn === undefined ? platformFence() : undefined);
     this.#runningPrograms = deps.runningPrograms ?? (() => runningPrograms(this.#store.dataDir));
     this.#apiPort = options.apiPort;
     this.#runNotes = options.runNotes;
+    this.#projectBox = options.projectBox;
     this.#store = options.store;
     this.#auth = options.authProvider;
     // lq8 (D60): a run provider with the session provider's own id is the session provider (no second provider).
@@ -2367,15 +2369,23 @@ export class SessionManager {
   /**
    * D235: what a session's CLI is started with, so that nothing it runs can reach what Studio keeps secret. Its key goes
    * over a pipe, never in the environment; and a session that can run commands gets the fence around it, or does not
-   * start (`fence_unavailable`). A Loomwright run is only noted yet (`RunNotes`): its lanes read the key from the environment, and
-   * on the run provider its CLI reads the Mac's own login from the Keychain. That, and a fence the owner turned off,
-   * is recorded, never silent.
+   * start (`fence_unavailable`). On a Mac a Loomwright run is only noted yet (`RunNotes`): its lanes read the key from the
+   * environment, and on the run provider its CLI reads the Mac's own login from the Keychain. In Studio's Linux it runs in
+   * its project's box (D321). A run without a fence, and a fence the owner turned off, is recorded, never silent.
    */
   #protect(live: LiveSession, options: SpawnOptions): { readonly options: SpawnOptions; readonly credential: string | undefined; readonly fenced: FencedLaunch | undefined } {
     // D259: a later attempt of the same start is what the project was held for, whatever the owner's switch says by now.
     if (live.work !== undefined && live.work.kind !== this.#workKind(live.policy, live.auth)) throw new SessionError("fence_unavailable", "the switch for the box was turned while this session started again");
     if (this.#isRun(live.policy, live.auth)) {
       if (this.#fence === undefined || !canRunCommands(live.policy)) return { options, credential: undefined, fenced: undefined };
+      if (this.#fence.alone === true) {
+        const boxed = projectBoxLaunch(
+          { store: this.#store, fence: this.#fence, sessionId: live.id, agent: this.getSession(live.id)?.agent ?? "A Loomwright run", command: options.command, args: options.args, env: options.env, cwd: options.cwd ?? process.cwd(), apiPort: this.#apiPortNow(), now: this.#now },
+          this.#projectBox,
+        );
+        if (boxed === undefined) this.#recordSafely(SESSION_UNFENCED_EVENT, live.id, { reason: "owner_off" });
+        return { options: boxed === undefined ? options : { ...options, command: boxed.command, args: [...boxed.args] }, credential: undefined, fenced: undefined };
+      }
       const gh = options.env["GH_CONFIG_DIR"];
       const noted = this.#runNotes?.wrap(options, { sessionId: live.id, conversation: live.sdkSessionId, cwd: options.cwd ?? process.cwd(), own: [this.#makeLoomwrightStateDir(live.id), ...(gh === undefined ? [] : [dirname(gh)])] });
       this.#recordSafely(SESSION_UNFENCED_EVENT, live.id, { reason: "loomwright_run", noted: noted !== undefined });
@@ -2396,7 +2406,7 @@ export class SessionManager {
       cwd: options.cwd ?? process.cwd(),
       homeDir: this.#homeDir,
       stateDir: this.#makeLoomwrightStateDir(live.id),
-      apiPort: this.#apiPort === undefined ? undefined : (this.#apiPort() ?? "unknown"),
+      apiPort: this.#apiPortNow(),
       hasCredential: credential !== undefined,
       now: this.#now,
     });
@@ -2825,7 +2835,11 @@ export class SessionManager {
     return true;
   }
 
-  /** Loomwright's own work, a run or one of its commands: it has no fence yet (D235). */
+  #apiPortNow(): number | "unknown" | undefined {
+    return this.#apiPort === undefined ? undefined : (this.#apiPort() ?? "unknown");
+  }
+
+  /** Loomwright's own work, a run or one of its commands: on a Mac it has no fence yet (D235), in Studio's Linux its project's box (D321). */
   #isRun(policy: ToolPolicy, auth: AuthProvider): boolean {
     return (policy.loomwrightScripts ?? []).length > 0 || (this.#runAuth !== undefined && auth.id === this.#runAuth.id);
   }
@@ -2849,7 +2863,17 @@ export class SessionManager {
     const left = this.#leftWork(same === undefined ? undefined : this.#conversationRootOf(same));
     if (left === undefined) throw projectBusy({ kind, folders: [], who: UNSEEN }, this.#now());
     this.#refuseBusy(mine, left);
+    if (kind === "open" && this.#isRun(policy, auth) && readFenceSetting(this.#store.dataDir) !== "off" && this.#oldWorkIn(cwd)) throw projectBusy({ kind, folders: [], who: "work that was started without a box" }, this.#now());
     return mine;
+  }
+
+  /** D321: something from before the owner turned the boxes on still runs there. A run with a box wouldn't find it. */
+  #oldWorkIn(cwd: string): boolean {
+    try {
+      return this.#projectBox?.mode(cwd) === "open";
+    } catch {
+      return true;
+    }
   }
 
   #liveWork(): ProjectWork[] {

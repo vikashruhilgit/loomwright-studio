@@ -1,27 +1,41 @@
-// Every call the kernel's API knows, made without its token by a session in its box. The box has the network, so a
-// session can reach the port: what may answer is only what the owner's browser needs while GitHub's App is set up.
-//   node no-token.mjs <port>            as the kernel: starts itself in a box
-//   node no-token.mjs <port> inside     there
+// The kernel's port (D321): nothing of the sessions' user reaches it, in a box or without one. And every call the API
+// knows, made without its token by a program that does reach it: what may answer is only what the owner's browser needs
+// while GitHub's App is set up.
+//   node no-token.mjs <port>     as the kernel
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
 
 const from = "/opt/studio/kernel/dist";
-const [port, inside] = process.argv.slice(2);
+const [port] = process.argv.slice(2);
+let failed = 0;
+const say = (good, what) => {
+  if (!good) failed++;
+  if (!good) console.log(`NOT OK: ${what}`);
+};
 
-if (inside === undefined) {
+{
   const { linuxFence } = await import(`${from}/fence/linux.js`);
   const { asWork, sharedTmp } = await import(`${from}/sessions/work-user.js`);
   const data = "/home/studio/.loomwright-studio";
   const cwd = mkdtempSync("/home/studio-work/no-token-");
   mkdirSync(sharedTmp(data), { recursive: true });
   const tmpDir = mkdtempSync(join(sharedTmp(data), "no-token-"));
-  const c = linuxFence().wrap({ command: process.execPath, args: ["/opt/no-token.mjs", port, "inside"] }, { tag: "t", cwd, homeDir: "/home/studio-work", dataDir: data, tmpDir, apiPort: Number(port), readOnly: [], readWrite: [] });
-  const w = asWork(c.command, c.args, false);
-  const { status } = spawnSync(w.command, w.args, { cwd, stdio: "inherit", timeout: 100_000 });
+  const { projectBoxes } = await import(`${from}/fence/project-box.js`);
+  const reach = { command: "/bin/bash", args: ["-c", `exec 3<>/dev/tcp/127.0.0.1/${port} && echo reached; echo tried`] };
+  const run = (command, args) => spawnSync(command, args, { cwd, encoding: "utf8", timeout: 20_000, env: { PATH: "/usr/bin:/bin" } }).stdout.trim();
+  const { command, args } = reach;
+  say(run(command, args) === "reached\ntried", "the kernel itself doesn't reach its port, so the tries below say nothing");
+  const crew = linuxFence().wrap(reach, { tag: "t", cwd, homeDir: "/home/studio-work", dataDir: data, tmpDir, apiPort: Number(port), readOnly: [], readWrite: [] });
+  const project = projectBoxes({ dataDir: data, prepare: () => ({ get: () => undefined }) }).wrap(reach, { cwd, env: {}, always: true });
+  for (const [what, c] of Object.entries({ "with no box": reach, "in a crew session's box": crew, "in a project's box": project })) {
+    const w = asWork(c.command, c.args, false);
+    const said = run(w.command, w.args);
+    say(said === "tried", `the port, ${what}: ${said || "the try didn't run"}`);
+    if (said === "tried") console.log(`no way to the port ${what}`);
+  }
   for (const d of [cwd, tmpDir]) rmSync(d, { recursive: true, force: true });
-  process.exit(status ?? 1);
 }
 
 const { SHIPPED_CONTRIBUTIONS } = await import(`${from}/features/index.js`);
@@ -37,11 +51,6 @@ const call = (method, path, headers = {}) =>
     req.end(method === "GET" || method === "HEAD" ? undefined : "{}");
   });
 
-let failed = 0;
-const say = (good, what) => {
-  if (!good) failed++;
-  if (!good) console.log(`NOT OK: ${what}`);
-};
 const routes = [...PHASE1_ROUTES, ...SHIPPED_CONTRIBUTIONS.flatMap((c) => c.routes ?? [])].map((r) => ({ method: r.method, path: r.path.replace(/:[^/]+/g, "1") }));
 const isOpen = (r) => r.method === "GET" && UNAUTHENTICATED_ROUTE_PATHS.includes(r.path);
 const refused = '{"error":"unauthorized"}';

@@ -1,7 +1,8 @@
 #!/bin/bash
-# views <command...>: as root. Runs the command as the kernel, with the two views of the files:
+# views [--port] <command...>: as root. Runs the command as the kernel, with the two views of the files:
 # - the kernel sees the sessions' files as its own, and what it writes there is theirs; links there lead nowhere;
 # - the sessions (through as-work) don't have the kernel's folder at all, only the parts that are for them.
+# --port: with the kernel's port, see `closed`.
 set -eu
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 if [ "${1-}" != --inside ]; then
@@ -15,6 +16,8 @@ shift 2
 # Before anything is changed: an update replaces only /opt/studio, so a Linux from before the box doesn't have it. The
 # kernel would start there and no session could. This way it doesn't start, and the update goes back.
 [ -x /usr/bin/bwrap ] || { echo "views: this Linux has no bubblewrap" >&2; exit 1; }
+[ -x /usr/sbin/nft ] || { echo "views: this Linux has no nftables" >&2; exit 1; }
+port=; [ "${1-}" != --port ] || { port=--port; shift; }
 H=/home/studio W=/home/studio-work D=/home/studio/.loomwright-studio
 # The parts of the kernel's folder that sessions work with. `kernel/src/sessions/work-user.ts` says what each is for.
 SHARED="loomwright-state session-github run-steps lane-notes memory session-tmp"
@@ -58,4 +61,4 @@ for p in $W $(for s in $SHARED; do echo $D/$s; done); do
 done
 mount -o remount,ro /run/studio
 taskset -cp "$processors" $$ >/dev/null
-exec /opt/studio/closed studio "$@"
+exec /opt/studio/closed $port studio "$@"

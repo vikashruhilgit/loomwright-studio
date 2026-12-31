@@ -6,6 +6,7 @@
 // On Windows it runs in WSL2, as on the owner's PC. On Linux it runs in the unpacked files: the ARM build is checked
 // only there, because GitHub's ARM Windows machines are not used for it.
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -130,6 +131,23 @@ async function program(what, name, ...args) {
 /** The box around a session (`kernel/src/fence/linux.ts`), against what a session could try. */
 const box = () => program("the box holds, and a session can work in it", "box.mjs");
 
+/**
+ * A parallel Loomwright run from its start to a pull request in the project's box (D321), with Loomwright's real scripts
+ * and stand-ins for Claude, GitHub and the project's place there.
+ */
+async function lanes() {
+  const { from, sha256 } = JSON.parse(readFileSync(fileURLToPath(new URL("run-loomwright.json", import.meta.url)), "utf8"));
+  const got = Buffer.from(await (await fetch(from, { signal: AbortSignal.timeout(60_000) })).arrayBuffer());
+  expect("Loomwright's files are the ones named here", createHash("sha256").update(got).digest("hex"), sha256);
+  await root(["bash", "-c", "mkdir -p /opt/check-run && tar -xz -C /opt/check-run --strip-components=1 --no-same-owner && chmod -R go=rX /opt/check-run"], { input: got });
+  for (const name of ["claude", "gh"]) {
+    await bring(`run-${name}.sh`, `/usr/local/sbin/${name}`);
+    await root(["chmod", "755", `/usr/local/sbin/${name}`]);
+  }
+  await program("a run goes from its start to a pull request in its box", "run.mjs");
+  await root(["bash", "-c", "rm -rf /opt/check-run /usr/local/sbin/claude /usr/local/sbin/gh; find /home/studio/.loomwright-studio -maxdepth 1 -type f -delete"]);
+}
+
 /** A conversation in the box, and a kernel killed in the middle of one: only in a build that has the Claude tool. */
 async function talk() {
   if ((await root(["bash", "-c", "ls /usr/local/bin/claude 2>/dev/null || true"])) === "") return console.log("  not here: this build has no Claude tool");
@@ -194,7 +212,7 @@ async function kernel() {
   expect("this side holds the access token", /^[0-9a-f]{64}$/.test(token), true);
   expect("the kernel gives its status", await firstAnswer(port, token), 200);
   expect("a wrong token is refused", await ask(port, "0".repeat(64)), 401);
-  await step("every call without the token, from a session's box", 110, () => program("only GitHub's setup answers, with a fixed page", "no-token.mjs", port));
+  await step("the port, and every call without the token", 110, () => program("only GitHub's setup answers, with a fixed page", "no-token.mjs", port));
   // The same while the owner sets GitHub up. A session's tries must not end that setup either.
   const api = (method, path) => fetch(path.startsWith("http") ? path : `http://127.0.0.1:${port}${path}`, { method, headers: method === "GET" ? {} : { authorization: `Bearer ${token}` } });
   const { setup_url: link } = await (await api("POST", "/connectors/github/app/setup")).json();
@@ -274,6 +292,7 @@ async function check() {
   await step("the two views of the files", 90, views);
   await step("unsaved work", 60, unsavedWork); // After the views, which give some folders in the kernel's home to the sessions.
   await step("the box around a session", 180, box);
+  await step("a Loomwright run", 180, lanes);
   await step("a conversation in the box", 180, talk);
   await kernel();
   if (!WINDOWS) return filter();

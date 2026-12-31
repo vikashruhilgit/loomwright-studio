@@ -1,4 +1,4 @@
 #!/bin/sh
 # Starts Studio's kernel. Windows runs this as root and is the kernel's host (docs/architecture/host.md):
 #   wsl.exe -d <Studio's Linux> -u root --cd / --exec /opt/studio/start [the kernel's options]
-exec /opt/studio/views node /opt/studio/kernel/dist/daemon.js --host-pipe "$@"
+exec /opt/studio/views --port node /opt/studio/kernel/dist/daemon.js --host-pipe "$@"

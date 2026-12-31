@@ -27,9 +27,9 @@
 // nothing but `ps` and Loomwright's own `run-lock.sh`, with fixed argument shapes.
 import { held } from "../loop/holds.js";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { execWorkSync } from "../sessions/work-user.js";
+import { BOX_NUMBERS, execWorkSync, programAt, workStarter } from "../sessions/work-user.js";
 import { resolvedPath } from "../protected-paths.js";
 import type { Store } from "../store/index.js";
 import { ENDED_STATUSES } from "../sessions/types.js";
@@ -104,6 +104,24 @@ export function holderAlive(pid: number, pidStart: string | null): boolean {
   return pidStart === null || lstartOf(pid) === pidStart;
 }
 
+/** The sessions that had the number `pid` in their project's box. None where there are no boxes. */
+function boxedSessions(dataDir: string, pid: number): number[] {
+  if (workStarter() === undefined) return [];
+  const states = join(dataDir, "loomwright-state");
+  try {
+    return readdirSync(states).flatMap((name) => {
+      const id = /^session-(\d{1,15})$/.exec(name)?.[1];
+      try {
+        return id !== undefined && readFileSync(join(states, name, BOX_NUMBERS), "utf8").split("\n").includes(String(pid)) ? [Number(id)] : [];
+      } catch {
+        return [];
+      }
+    });
+  } catch {
+    return [];
+  }
+}
+
 /**
  * The checkout's run lock when its holder is dead: the kernel's own (a kernel
  * session in this checkout whose process group is the lock's pid and that no
@@ -120,13 +138,21 @@ export function holderAlive(pid: number, pidStart: string | null): boolean {
  */
 export function deadLockOf(store: Store, checkout: string, alive: (pid: number, pidStart: string | null) => boolean = holderAlive): DeadLock {
   const meta = readMeta(checkout);
-  if (meta === undefined || alive(meta.pid, meta.pidStart)) return { kind: "none" };
+  if (meta === undefined) return { kind: "none" };
+  try {
+    const holder = programAt(checkout, meta.pid);
+    if (holder !== undefined && alive(holder, meta.pidStart)) return { kind: "none" };
+  } catch {
+    return { kind: "none" }; // It can't be told, so it isn't called dead.
+  }
   const placeholders = ENDED_STATUSES.map(() => "?").join(", ");
+  const inside = boxedSessions(store.dataDir, meta.pid);
+  // In a project's box (D321) the lock names the session by its number there, which the session wrote down as it began.
   const rows = store
     .prepare<unknown[], { id: number; cwd: string | null; loomwright_path: string | null }>(
-      `SELECT id, cwd, loomwright_path FROM sessions WHERE pgid = ? AND status IN (${placeholders}) ORDER BY id DESC`,
+      `SELECT id, cwd, loomwright_path FROM sessions WHERE (pgid = ? OR id IN (${inside.map(() => "?").join(", ")})) AND status IN (${placeholders}) ORDER BY id DESC`,
     )
-    .all(meta.pid, ...ENDED_STATUSES);
+    .all(meta.pid, ...inside, ...ENDED_STATUSES);
   const want = resolvedPath(checkout);
   const own = rows.find((r) => r.cwd !== null && resolvedPath(r.cwd) === want && r.loomwright_path !== null);
   if (own !== undefined && meta.sessionId !== null) {

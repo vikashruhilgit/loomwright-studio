@@ -3,12 +3,18 @@
 
 Windows asks this before it deletes Studio's Linux, so that the owner is told by name (docs/architecture/windows-installer.md).
 It is started through `closed`, as the user whose home it is. When git can't say, the project is listed as not known.
+It does its work in a box with no network where nothing can be written: a lane's own copy of a project has settings that
+its run could change, and git obeys them (D321).
 """
 import json
 import os
 import pwd
 import re
 import subprocess
+import sys
+
+if sys.argv[1:] != ["--inside"]:
+    os.execv("/usr/bin/bwrap", ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--unshare-all", "--new-session", "--die-with-parent", "--", "/opt/studio/unsaved", "--inside"])
 
 HOME = pwd.getpwuid(os.getuid()).pw_dir
 # No program that a project's own settings name for these.

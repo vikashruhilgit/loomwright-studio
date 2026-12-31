@@ -51,6 +51,7 @@ import { CLAIMED_ELSEWHERE, heldElsewhere, heldItemsOf } from "./held-elsewhere.
 import { setupStopIn } from "./setup-stop.js";
 import type { SetupStop } from "./setup-stop.js";
 import type { HeldElsewhere, HeldItem } from "./held-elsewhere.js";
+import { programAt } from "../sessions/work-user.js";
 import { oneLine } from "./text-rules.js";
 
 /** The title line that makes a file in `.supervisor/automate/` a run file. */
@@ -280,6 +281,16 @@ function alive(pid: number): boolean {
   }
 }
 
+/** Whether the program a run file in `checkout` names by `pid` runs. When that can't be told, it does. */
+function holds(checkout: string, pid: number): boolean {
+  try {
+    const known = programAt(checkout, pid);
+    return known !== undefined && alive(known);
+  } catch {
+    return true;
+  }
+}
+
 /**
  * The run lock of `checkout`. Absent (no `meta`) is not held; a `meta` whose `pid`
  * is not a plain positive integer has no holder to wait for, as `run-lock.sh` reads it.
@@ -300,7 +311,7 @@ function readLock(checkout: string): RunLock {
   const pid = Number(raw);
   // `automate:<run_id>`, `automate-lanes:<run_id>` or `automate-closeout:<run_id>`: the run the holder drives.
   const named = text.split("\n").find((l) => l.startsWith("owner\t"))?.slice("owner\t".length).trim().match(/^automate(?:-lanes|-closeout)?:(.+)$/)?.[1];
-  return { held: alive(pid), pid, ...(named === undefined || !isRunId(named) ? {} : { run_id: named }) };
+  return { held: holds(checkout, pid), pid, ...(named === undefined || !isRunId(named) ? {} : { run_id: named }) };
 }
 
 /**

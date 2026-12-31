@@ -37,7 +37,7 @@ import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { lstatSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { held } from "../loop/holds.js";
-import { execWorkSync, signalWork, spawnWork } from "../sessions/work-user.js";
+import { execWorkSync, programAt, signalWork, spawnWork } from "../sessions/work-user.js";
 
 /** Loomwright's lane script under an install. */
 export function laneScriptOf(installPath: string): string {
@@ -647,12 +647,13 @@ const fold = (s: string): string => s.replace(/\s+/g, " ").trim();
 
 /**
  * Loomwright's lane liveness proof (`lanes_proc_alive`): the recorded pid runs, its `lstart` equals the table's, and its
- * command line is this lane's `_lane-run <lane_dir>` wrapper. A recycled pid is never alive. Pure over `ps`; throws what
+ * command line is this lane's `_lane-run <lane_dir>` wrapper. The table's number is the one inside the project's box (D321). A recycled pid is never alive. Pure over `ps`; throws what
  * `ps` throws (a failed read proves nothing either way).
  */
 export function laneProcAlive(row: LaneTableRow, ps: PsRead): boolean {
   if (row.pid === null || row.pid_start === null) return false;
-  const seen = ps(row.pid);
+  const pid = programAt(row.path, row.pid);
+  const seen = pid === undefined ? undefined : ps(pid);
   if (seen === undefined) return false;
   return fold(seen.lstart) === fold(row.pid_start) && seen.command.includes("automate-lanes.sh") && seen.command.includes(`_lane-run ${row.path} `);
 }
@@ -893,7 +894,8 @@ function phaseProcsOf(row: LaneTableRow): PhaseProc[] {
 
 /** Loomwright's own proof of a live phase wrapper (`_lanes_phase_alive`): same pid, same start, this lane's phase log. */
 function phaseProcAlive(row: LaneTableRow, p: PhaseProc, ps: PsRead): boolean {
-  const seen = ps(p.pid);
+  const pid = programAt(row.path, p.pid);
+  const seen = pid === undefined ? undefined : ps(pid);
   return seen !== undefined && fold(seen.lstart) === fold(p.start) && seen.command.includes(`automate-lanes.sh _lane-run ${row.path} ${p.log} `);
 }
 
@@ -914,7 +916,8 @@ async function endPhases(deps: StopLaneDeps, row: LaneTableRow, before: readonly
   for (const p of live) {
     if (alive(p) !== true) continue;
     try {
-      deps.signal(p.pid, "SIGTERM");
+      const pid = programAt(row.path, p.pid, true);
+      if (pid !== undefined) deps.signal(pid, "SIGTERM");
     } catch {
       // Read below: gone, or still running.
     }
@@ -1017,7 +1020,8 @@ async function stopLaneProc(
   if (first === "unknown") return { lane: row.lane, outcome: "failed", detail: `${line.slice(0, 200)}; whether its process runs can't be read now (ps failed), so it was not signalled` };
   if (!first) return { lane: row.lane, outcome: "not_running", detail: line.slice(0, 300) };
   try {
-    deps.signal(row.pid as number, "SIGTERM");
+    const pid = programAt(row.path, row.pid as number, true);
+    if (pid !== undefined) deps.signal(pid, "SIGTERM");
   } catch (err) {
     return { lane: row.lane, outcome: "failed", detail: `${line.slice(0, 200)}; TERM failed: ${err instanceof Error ? firstLine(err.message) : "unknown"}` };
   }

@@ -67,10 +67,11 @@ import type { LoopLagWatchDeps } from "./loop/loop-lag.js";
 import type { EventHandlers, EventLoopDeps } from "./loop/types.js";
 import type { SessionTokenMint } from "./sessions/github-session-auth.js";
 import { platformFence } from "./fence/index.js";
+import { projectBoxes } from "./fence/project-box.js";
 import { RunNotes } from "./fence/run-notes.js";
 import { SessionManager } from "./sessions/manager.js";
 import type { AdmissionDecision, AdmissionRequest, SessionManagerDeps, SessionManagerOptions } from "./sessions/types.js";
-import { workStarter } from "./sessions/work-user.js";
+import { useProjectBox, workStarter } from "./sessions/work-user.js";
 import { Store, resolveDataDir } from "./store/store.js";
 import { cardDeliveryNote, deliverCardAnswer, recoverCardDeliveries, relaySentNote, sendRelayedCardAnswer } from "./loomwright/lane-card.js";
 import { coordinatesOpenLaneRun, heldScopesOf, installOfSession } from "./loomwright/lane-view.js";
@@ -100,6 +101,8 @@ export interface KernelOptions {
   readonly env?: BaseEnv;
   /** The API port. Default 0: OS-assigned. */
   readonly port?: number;
+  /** D321: a port that is already open, by its number among this process's files (`takeOpenPort`). */
+  readonly openPort?: number;
   /** Session-manager settings other than the ones the kernel wires itself. */
   readonly sessions?: Partial<
     Pick<SessionManagerOptions, "loomwrightPath" | "installedPluginsPath" | "stopGraceMs" | "authTimeoutMs" | "resumeBackoffMs">
@@ -599,12 +602,16 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
     const browseTool = browserTaskTool(async () => detector.modelsOf?.(authProvider.id) ?? (await detector.read().catch(() => undefined))?.models[authProvider.id]?.rows ?? []);
     // D235: Loomwright runs are only noted yet. Not with a stand-in for the CLI, whose tests start nothing real.
     if (deps.sessionDeps?.spawn === undefined) runNotes = new RunNotes({ store, fence: deps.sessionDeps?.fence ?? platformFence(), homeDir: deps.sessionDeps?.homeDir ?? homedir(), apiPort: () => api?.port, now });
+    // D321: from here on what the kernel runs in a project is in that project's box, as its runs are.
+    const projectBox = deps.sessionDeps?.spawn === undefined && workStarter() !== undefined ? projectBoxes(store) : undefined;
+    useProjectBox(projectBox);
     const manager = new SessionManager(
       {
         store,
         // D235: read at each start; the API opens below, before the loop starts anything.
         apiPort: () => api?.port,
         ...(runNotes === undefined ? {} : { runNotes }),
+        ...(projectBox === undefined ? {} : { projectBox }),
         authProvider,
         // lq8 (D60): Loomwright's kernel-launched runs (`authUse: "run"`) run on the owner's run provider.
         ...runAuthOf,
@@ -618,7 +625,7 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
         },
         // D95: a run session's background command runs as a kernel step, detached from the session (`sessions/run-steps.ts`).
         runSteps: async (request) => {
-          const marker = await startRunStep(store, request, now(), undefined, (command, at) => runNotes?.wrap(command, at));
+          const marker = await startRunStep(store, request, now(), undefined, (command, at) => projectBox?.wrap(command, { cwd: at.cwd, env: at.env, writes: [at.dir], always: true }) ?? runNotes?.wrap(command, at));
           return { step: marker.step, denyText: runStepDenyText(marker) };
         },
         // D197: which effort levels a session's model takes, from the model list already read (none read: the CLI decides).
@@ -797,6 +804,7 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
         ...(toolCatalogue === null ? {} : { toolCatalogue }),
         detector,
         ...(options.port === undefined ? {} : { port: options.port }),
+        ...(options.openPort === undefined ? {} : { openPort: options.openPort }),
       },
       { now, startedAt, pid },
     );

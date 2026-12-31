@@ -8,7 +8,7 @@
 // With `--host-pipe` the program that started it is its host (`host/pipe.ts`): the
 // kernel stops when that pipe closes, and stdout carries the pipe's lines only.
 import { daemonKernelDeps } from "./daemon-deps.js";
-import { DAEMON_NAME, daemonStartOptions, keeperOf, startFailureExit, stopFailureExit } from "./daemon-exit.js";
+import { DAEMON_NAME, daemonStartOptions, keeperOf, startFailureExit, stopFailureExit, takeOpenPort } from "./daemon-exit.js";
 import type { DaemonExit } from "./daemon-exit.js";
 import { startHost, useHost } from "./host/index.js";
 import { openHostPipe } from "./host/pipe.js";
@@ -51,7 +51,8 @@ async function main(args: readonly string[]): Promise<void> {
     // Before the deps are built: they read the host.
     startHost();
     const restingUntil = pipe?.restingUntil;
-    kernel = await startKernel({ ...daemonStartOptions(args, () => kernel, exitWith), ...(restingUntil === undefined ? {} : { restingUntil }) }, daemonKernelDeps());
+    const openPort = takeOpenPort(process.env);
+    kernel = await startKernel({ ...daemonStartOptions(args, () => kernel, exitWith), ...(restingUntil === undefined ? {} : { restingUntil }), ...(openPort === undefined ? {} : { openPort }) }, daemonKernelDeps());
   } catch (err) {
     exitWith(startFailureExit(err, keeper));
   }

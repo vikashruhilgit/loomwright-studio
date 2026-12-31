@@ -1,0 +1,31 @@
+#!/bin/bash
+# The box of a project (D321): everything Loomwright starts there, and what the kernel runs there for it, shares one
+# list of programs, because Loomwright's own files name them by number. Only the kernel runs this, through as-work.
+#   project-box hold                          starts what keeps the box, and prints the number of its keeper
+#   project-box in <keeper> <bubblewrap's lines> -- <command...>   becomes the command, inside it
+set -eu
+case ${1-} in
+hold)
+  exec 8< <(exec setsid unshare --user --map-current-user --keep-caps --pid --fork --kill-child --mount-proc "$0" first 2>&1 & echo $!)
+  read -r keeper <&8; read -r said <&8 || said=nothing
+  [ "$said" = ready ] || { kill -9 "$keeper" 2>/dev/null || :; echo "project-box: Linux made no box: $said" >&2; exit 1; }
+  echo "$keeper"
+  ;;
+first)
+  # Nothing in here makes a box of its own. Then every right that came with the new box is given up.
+  echo 0 > /proc/sys/user/max_user_namespaces
+  exec setpriv --ambient-caps=-all --inh-caps=-all --bounding-set=-all --no-new-privs bash -c '
+    trap "" HUP INT TERM
+    echo ready; exec </dev/null >/dev/null 2>&1; cd /
+    # The first program takes the end of every other one whose parent is gone.
+    while :; do sleep 1000000 & wait; done' keeper
+  ;;
+in)
+  keeper=$2; shift 2
+  exec 10</proc/"$keeper"/ns/user 11</proc/"$keeper"/ns/pid_for_children
+  # The kernel knows by this what is about to be in there (kernel/src/sessions/project-hold.ts).
+  export STUDIO_PROJECT_BOX=1
+  exec /usr/bin/bwrap --userns 10 --pidns 11 --assert-userns-disabled --unshare-ipc "$@"
+  ;;
+*) echo "project-box: hold, or in" >&2; exit 2 ;;
+esac

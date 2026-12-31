@@ -15,6 +15,11 @@ on:
       - kernel/src/fence/**
       - kernel/src/sessions/work-user.ts
       - kernel/src/sessions/session-fence.ts
+      - kernel/src/sessions/project-hold.ts
+      - kernel/src/sessions/run-steps.ts
+      - kernel/src/loomwright/lanes.ts
+      - kernel/src/loomwright/run-lock.ts
+      - kernel/src/api/server.ts
       # These hold new sessions back while the kernel is changed.
       - kernel/src/daemon.ts
       - kernel/src/kernel.ts

@@ -45,6 +45,7 @@
 // working, nothing starting or running for it and no card pending gets the owner's card. A lane wait listed here is
 // this module's, so a run with one is never a stall there.
 
+import { programAt } from "../sessions/work-user.js";
 import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { LANE_WATCHDOG_CARD_SOURCE, requestApproval } from "../approvals/store.js";
@@ -201,7 +202,8 @@ export function liveMergeWatcherOf(path: string, ps: PsRead): { readonly pid: nu
     const pid = Number(pidText);
     let command: string | undefined;
     try {
-      command = ps(pid)?.command;
+      const known = programAt(path, pid);
+      command = known === undefined ? undefined : ps(known)?.command;
     } catch {
       continue;
     }

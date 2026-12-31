@@ -151,6 +151,7 @@ describe("System health's runner", () => {
 describe("the kernel's own git, gh and bash", () => {
   // Each of these stays in a folder no session can write. A new one belongs in `work-user.ts`, or here with its reason.
   const OWN = [
+    "fence/linux.ts", // the fence's own try of Studio's port
     "loomwright/gate-catalog.ts", // Loomwright's own script, in Loomwright's own folder
     "loomwright/meta-mirror.ts", // the kernel's own repository
     "loomwright/ready-check.ts", // `ls-remote` of a URL, outside any repository
