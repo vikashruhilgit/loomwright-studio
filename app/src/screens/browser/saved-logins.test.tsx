@@ -196,6 +196,40 @@ describe("the list under the key", () => {
     await press(sure);
     expect(did).toEqual([{ do: "delete-login", id: ADA.id }]);
   });
+  it.each([
+    ["a site the owner stays signed in to stays, without a password", ADA, "harbourbooks.example", /^Hharbourbooks\.example.*no password saved/],
+    ["a site with nothing else goes from the list", MIRA, "tidewater.example", undefined],
+  ])("after a password is deleted, %s, and the keyboard stays in the box", async (_what, gone, name, row) => {
+    await look();
+    const which = `Delete the password of ${gone.username} at ${name}`;
+    await press(which);
+    await aSecond();
+    answer = () => {
+      kept = { ...OPEN, logins: [ADA, MIRA].filter(({ id }) => id !== gone.id) };
+      return { ok: true };
+    };
+    button(which).focus();
+    await press(which);
+    const rows = within(box()).getAllByRole("listitem").map(({ textContent }) => textContent ?? "").filter((text) => text.includes(name));
+    expect(rows).toEqual(row === undefined ? [] : [expect.stringMatching(row)]);
+    expect(box().textContent).not.toContain("Delete this password?");
+    expect(box().contains(document.activeElement)).toBe(true);
+    expect(within(box()).getByText("The password is deleted").getAttribute("role")).toBe("status");
+  });
+  it("after the very last one there is no list, and the box keeps the keyboard", async () => {
+    await look({ ...OPEN, sites: [], logins: [MIRA] });
+    const which = "Delete the password of mira@tidewater.example at tidewater.example";
+    await press(which);
+    await aSecond();
+    answer = () => {
+      kept = { ...OPEN, saved: false, sites: [], logins: [] };
+      return { ok: true };
+    };
+    await press(which);
+    expect(within(box()).queryAllByRole("listitem")).toHaveLength(0);
+    expect(within(box()).queryByRole("button", { name: "Lock now" })).toBeNull();
+    expect(document.activeElement).toBe(box());
+  });
   it("shows no name once it is locked, also while one is being changed", async () => {
     await look();
     await press("Change ada.lind at harbourbooks.example");

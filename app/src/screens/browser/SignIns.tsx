@@ -99,6 +99,8 @@ export function SignInsBox({ api, tab, button, onClose: close, onSignedOut, onLo
   /** The saved login that is being changed, and the one about whose deletion the owner is asked. "all" for every one. */
   const [changing, setChanging] = useState<string | undefined>(undefined);
   const [deleting, setDeleting] = useState<string | undefined>(undefined);
+  /** For who can't see that its line is gone. */
+  const [deleted, setDeleted] = useState("");
   const change = locked ? undefined : kept.logins?.find(({ id }) => id === changing);
   if (changing !== undefined && change === undefined) setChanging(undefined);
   if (deleting !== undefined && (locked || (deleting !== "all" && !rows.some(({ logins }) => logins.some(({ id }) => id === deleting))))) setDeleting(undefined);
@@ -148,7 +150,12 @@ export function SignInsBox({ api, tab, button, onClose: close, onSignedOut, onLo
     // The pressed button is about to be disabled, and would take the keyboard with it.
     box.current?.focus();
     onSignedOut("");
-    void pressKept(api, action, { place: LIST, tab, kept: state, host }, password).then((done) => void (done && action.do === "sign-out" && onSignedOut(action.name)));
+    setDeleted("");
+    void pressKept(api, action, { place: LIST, tab, kept: state, host }, password).then((done) => {
+      if (done && action.do === "sign-out") onSignedOut(action.name);
+      if (done && action.do === "delete-login") setDeleted("The password is deleted");
+      if (done && action.do === "delete-all-logins") setDeleted("Every saved password is deleted");
+    });
   };
   const waits = any && mine === undefined;
   // Whatever moves the rows can bring another site under the mouse, and "Lock now" comes where "Unlock" was.
@@ -171,6 +178,9 @@ export function SignInsBox({ api, tab, button, onClose: close, onSignedOut, onLo
         onClose(true);
       }}
     >
+      <span className="vh" role="status">
+        {deleted}
+      </span>
       {asking || leaving ? (
         <div className="eye-part sign-ins-ask">
           <h2>Sign out of everything?</h2>
