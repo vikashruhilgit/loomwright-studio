@@ -86,11 +86,23 @@ export async function until(look, every = 1000) {
 
 export const inLinux = (command, options) => finish("wsl.exe", ["-d", LINUX, "-u", "root", "--cd", "/", "--exec", ...command], options);
 export const kernelPid = () => inLinux(["pgrep", "-u", "studio", "-f", "dist/daemon.js"], { fine: [0, 1] });
+/**
+ * Which kernel runs, or "". Its number alone doesn't say: Linux starts anew with its kernel and can give the next one the
+ * same number, and the time it was started counts from Linux's own start. So that start's own id is in it too.
+ */
+export async function kernelNow() {
+  const pid = await kernelPid();
+  if (pid === "") return "";
+  const [boot, stat = ""] = (await inLinux(["cat", "/proc/sys/kernel/random/boot_id", `/proc/${pid}/stat`], { fine: [0, 1] })).split("\n");
+  // The 22nd word is when it was started. The name before it may have spaces.
+  const started = stat.split(") ").pop().split(" ")[19];
+  return started === undefined ? "" : `${pid} from ${started} in ${boot}`;
+}
 /** The kernel answers with the keeper's token, and is another one than `before`. */
 export const running = (before) =>
   until(async () => {
     const now = await keeper();
     if (now?.state !== "running" || (await ask(now.port, now.token)) !== 200) return undefined;
-    const pid = await kernelPid();
-    return pid !== "" && pid !== before && { ...now, pid };
+    const kernel = await kernelNow();
+    return kernel !== "" && kernel !== before && { ...now, kernel };
   });
