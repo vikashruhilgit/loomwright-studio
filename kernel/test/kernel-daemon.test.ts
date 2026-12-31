@@ -105,8 +105,8 @@ describe("startKernel", () => {
     const raw = readFileSync(path, "utf8");
     expect(raw).not.toContain(token as string);
     const info = JSON.parse(raw) as Record<string, unknown>;
-    expect(Object.keys(info).sort()).toEqual(["host", "pid", "port", "started_at"]);
-    expect(info).toMatchObject({ port: kernel.api.port, host: "127.0.0.1", pid: process.pid });
+    expect(Object.keys(info).sort()).toEqual(["also", "host", "pid", "port", "started_at"]);
+    expect(info).toMatchObject({ also: [], port: kernel.api.port, host: "127.0.0.1", pid: process.pid });
     expect(kernel.api.port).toBeGreaterThan(0);
 
     const res = await fetch(`http://127.0.0.1:${kernel.api.port}/status`, { headers: { Authorization: `Bearer ${token as string}` } });

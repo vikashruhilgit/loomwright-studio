@@ -2,6 +2,7 @@
 // main process's and lies over the window, so this looks all the time whether anything is there that must stay in sight, and then takes
 // the page away. The page gets the wheel, no click and no key.
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { WORDS } from "../../platform/words";
 import { CORNER_BAR } from "../../api/corner-size";
 import type { OwnTab, StudioBridge, WindowPlace } from "../../api/contract";
 import { modalOpen } from "../../commands/keyboard";
@@ -33,7 +34,7 @@ function onResize(listener: () => void): () => void {
 /** Why this tab's page can't be kept in a corner now, or undefined. */
 export function useNoCorner(tab: OwnTab): string | undefined {
   const room = useSyncExternalStore(onResize, wide);
-  return tab.kept === true ? "Not for sites you stay signed in to." : room ? undefined : "Only in a wider window.";
+  return tab.local === true ? `Not for pages from your ${WORDS.computer}.` : tab.kept === true ? "Not for sites you stay signed in to." : room ? undefined : "Only in a wider window.";
 }
 
 /** Puts it there, and goes to Chat: on the Browser screen the page has its own place. */

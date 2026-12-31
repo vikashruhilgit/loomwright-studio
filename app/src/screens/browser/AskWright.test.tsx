@@ -64,6 +64,25 @@ describe("the address that would go", () => {
   });
 });
 
+describe("a page of this computer", () => {
+  it("offers its text alone, as Wright's own page can't open the address", async () => {
+    api = { ...api, ownTabs: { read: async () => ({ ok: true, site: "localhost", text: "Hello", words: 1, cut: false }) } as unknown as OwnTabsBridge };
+    fake.route("POST /browser/read-page", () => ok({ task: 7, message: 40 }));
+    await open(tab("http://localhost:5173/", { local: true }));
+    expect(page.queryByTestId("ask-address")).toBeNull();
+    fireEvent.change(field(), { target: { value: "What is it?" } });
+    await act(async () => void fireEvent.click(page.getByRole("button", { name: "Send the text" })));
+    expect(sent()).toEqual([]);
+    expect(fake.requestsTo("POST /browser/read-page").map((r) => r.req.body)).toEqual([{ question: "What is it?", site: "localhost", text: "Hello", cut: false }]);
+  });
+  it("sends nothing when its text can't be read", async () => {
+    api = { ...api, ownTabs: { read: async () => ({ ok: false, why: "password" }) } as unknown as OwnTabsBridge };
+    await open(tab("http://localhost:5173/", { local: true }));
+    fireEvent.change(field(), { target: { value: "What is it?" } });
+    expect(page.getByRole<HTMLButtonElement>("button", { name: "Send the text" }).disabled).toBe(true);
+  });
+});
+
 describe("asking", () => {
   it("nothing goes before the press, then the question and the address the owner was shown, once", async () => {
     let answer = (_: unknown): void => undefined;

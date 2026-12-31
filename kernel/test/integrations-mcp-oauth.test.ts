@@ -4,6 +4,7 @@
 // expiry and cancel) and the token refresh's failure classes. Run against the
 // fake MCP and authorization server in `fixtures/mcp-fake.ts`, over real
 // loopback HTTP. Never the real network, the Keychain, the SDK or a model.
+import { onOwnPorts, ownPorts } from "../src/host/own-ports.js";
 import { createHash } from "node:crypto";
 import { request } from "node:http";
 import { Server, connect, type AddressInfo } from "node:net";
@@ -214,6 +215,20 @@ describe("the connect: discovery, registration and the authorization request (AC
 });
 
 describe("the loopback listener (AC6)", () => {
+  it("is named among the kernel's own ports while it listens, and no longer", async () => {
+    const told: (readonly number[])[] = [];
+    const end = onOwnPorts(() => void told.push(ownPorts()));
+    const o = oauth();
+    await openOk(o, await server());
+    const { port } = o.listenerAddress() as AddressInfo;
+    expect(ownPorts()).toContain(port);
+    o.cancel("jira");
+    await expect.poll(() => ownPorts().includes(port)).toBe(false);
+    end();
+    expect(told[0]).toContain(port);
+    expect(told.at(-1)).not.toContain(port);
+  });
+
   it("is bound to 127.0.0.1 only", async () => {
     const f = await server();
     const o = oauth();

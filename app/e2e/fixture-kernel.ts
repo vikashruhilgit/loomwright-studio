@@ -255,7 +255,7 @@ export function tempDataDir(): string {
 }
 
 function writeApiInfo(dataDir: string, port: number): void {
-  writeFileSync(join(dataDir, "api.json"), `${JSON.stringify({ pid: process.pid, port })}\n`, { mode: 0o600 });
+  writeFileSync(join(dataDir, "api.json"), `${JSON.stringify({ pid: process.pid, port, also: [] })}\n`, { mode: 0o600 });
 }
 
 /** A data dir whose api.json names a live pid and a port nothing listens on: the "kernel unreachable" state. */

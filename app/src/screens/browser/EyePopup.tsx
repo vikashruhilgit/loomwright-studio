@@ -1,5 +1,5 @@
 // The eye in the address field, and what it opens: whose page this is, "I'm signed in", and the sites the owner stays signed in to
-// (D283). Where that is off, the eye is only a sign.
+// (D283). Where that is off, the eye is only a sign. For a page from this computer it says what such a page can do (D329).
 //
 // Nothing here is a page's: a site's name is the host of its address, never its title.
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -31,7 +31,7 @@ export function sinceWhen(iso: string, now: Date): string {
 export function EyeButton({ api, tab }: { readonly api: StudioBridge; readonly tab: OwnTab }) {
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
-  if (api.keptTabs === undefined)
+  if (api.keptTabs === undefined && tab.local !== true)
     return (
       <span className="own-address-eye" title={YOURS}>
         <Glyph className="own-row-glyph">{HIDDEN}</Glyph>
@@ -52,7 +52,15 @@ export function EyeButton({ api, tab }: { readonly api: StudioBridge; readonly t
         <Glyph className="own-row-glyph">{HIDDEN}</Glyph>
         {tab.kept === true ? <Glyph className="eye-lock">{LOCK}</Glyph> : null}
       </button>
-      {open ? (
+      {!open ? null : tab.local === true ? (
+        <LocalPopup
+          eye={button}
+          onClose={(back) => {
+            setOpen(false);
+            if (back) button.current?.focus();
+          }}
+        />
+      ) : (
         <EyePopup
           api={api}
           tab={tab}
@@ -62,8 +70,48 @@ export function EyeButton({ api, tab }: { readonly api: StudioBridge; readonly t
             if (back) button.current?.focus();
           }}
         />
-      ) : null}
+      )}
     </>
+  );
+}
+
+/** Whose page this is, and the two things the owner should know about it. Nothing to press: typing its address was the yes. */
+function LocalPopup({ eye, onClose }: Pick<PopupProps, "eye" | "onClose">) {
+  const box = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    box.current?.focus();
+    const away = (event: Event): void => {
+      if (event.target instanceof Node && !box.current?.contains(event.target) && !eye.current?.contains(event.target)) close.current(false);
+    };
+    document.addEventListener("pointerdown", away, true);
+    return () => document.removeEventListener("pointerdown", away, true);
+  }, [eye]);
+  return (
+    <div
+      ref={box}
+      className="eye-popup"
+      role="dialog"
+      aria-label="Your page"
+      tabIndex={-1}
+      data-testid="eye-popup"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape") return;
+        event.stopPropagation();
+        onClose(true);
+      }}
+    >
+      <div className="eye-part">
+        <div className="eye-top">
+          <Glyph className="own-row-glyph">{HIDDEN}</Glyph>
+          <p>{YOURS}</p>
+        </div>
+        <h2>This page comes from a program on your {WORDS.computer}</h2>
+        <p>Scripts it loads from the web can do whatever the page can.</p>
+        <p>If another program takes over this address, it opens here too, until you quit Studio.</p>
+      </div>
+    </div>
   );
 }
 
