@@ -44,7 +44,7 @@ function made(dir: string, ...projects: readonly unknown[]): void {
   writeFileSync(join(home, "Frame", dir, "answer.json"), JSON.stringify({ format: 1, ok: true, projects }));
 }
 
-function call(method: string, path: string, body?: unknown, more: { id?: string | number; client?: "app" | "session"; runner?: FrameRunner } = {}): Promise<ContributedRouteResponse> {
+function call(method: string, path: string, body?: unknown, more: { id?: string | number; client?: "app" | "cli" | "session"; runner?: FrameRunner } = {}): Promise<ContributedRouteResponse> {
   const routes = createFrameLibraryRoutes({ home, env: { ...process.env, ANTHROPIC_API_KEY: "secret" }, ...(more.runner === undefined ? {} : { runner: more.runner }) });
   const route = routes.find((r) => r.method === method && r.path === path);
   if (route === undefined) throw new Error(`no route ${method} ${path}`);
@@ -61,7 +61,7 @@ const PLACE = "/frame/library/place";
 
 describe("the Library", () => {
   it("is empty at first, makes nothing on disk, and says that Frame isn't here", async () => {
-    expect(await library()).toEqual({ folders: [], items: [], made: { state: "missing", version: null, reason: null } });
+    expect(await library()).toEqual({ folders: [], items: [], made: { state: "missing", version: null, reason: null }, no_trash: "Studio can't find this computer's Trash" });
     expect(existsSync(join(home, "Frame"))).toBe(false);
   });
 
@@ -118,8 +118,8 @@ describe("the owner's folders", () => {
     made(SHARED_DIR, thing("mug"));
     const film = await project("Red umbrella");
     const blog = await folder("  Blog   pictures ");
-    expect((await call("PUT", PLACE, { item: "made:photo:mug", folder: blog })).status).toBe(200);
-    expect((await call("PUT", PLACE, { item: `project:${film}`, folder: blog })).status).toBe(200);
+    expect((await call("PUT", PLACE, { items: ["made:photo:mug"], folder: blog })).status).toBe(200);
+    expect((await call("PUT", PLACE, { items: [`project:${film}`], folder: blog })).status).toBe(200);
     expect((await call("PUT", FOLDER, { name: "BLOG" }, { id: blog })).status).toBe(200);
     let now = await library();
     expect([now.folders, now.items.map((i) => i.folder)]).toEqual([[{ id: blog, name: "BLOG" }], [blog, blog]]);
@@ -130,6 +130,8 @@ describe("the owner's folders", () => {
     expect(events(env.store).filter((e) => e.kind.startsWith("frame_")).map((e) => [e.kind, e.payload])).toEqual([
       ["frame_project_created", { kind: "film", name: "Red umbrella" }],
       ["frame_folder_created", { name: "Blog pictures" }],
+      ["frame_moved", { item: "made:photo:mug", name: "mug", folder: "Blog pictures" }],
+      ["frame_moved", { item: `project:${film}`, name: "Red umbrella", folder: "Blog pictures" }],
       ["frame_folder_renamed", { before: "Blog pictures", name: "BLOG" }],
       ["frame_folder_removed", { name: "BLOG" }],
     ]);
@@ -139,10 +141,10 @@ describe("the owner's folders", () => {
     install();
     made(SHARED_DIR, thing("mug"));
     const blog = await folder("Blog");
-    await call("PUT", PLACE, { item: "made:photo:mug", folder: blog });
+    await call("PUT", PLACE, { items: ["made:photo:mug"], folder: blog });
     env.restart();
     expect((await library()).items[0]?.folder).toBe(blog);
-    await call("PUT", PLACE, { item: "made:photo:mug", folder: null });
+    await call("PUT", PLACE, { items: ["made:photo:mug"], folder: null });
     expect((await library()).items[0]?.folder).toBeNull();
   });
 
@@ -160,13 +162,33 @@ describe("the owner's folders", () => {
       expect(said(await call("DELETE", FOLDER, undefined, { id }))).toEqual([404, "folder_not_found"]);
     }
     expect(said(await call("DELETE", FOLDER, { all: true }, { id: blog }))).toEqual([400, "invalid_body"]);
-    const put = async (item: unknown, to: unknown) => said(await call("PUT", PLACE, { item, folder: to }));
+    const put = async (item: unknown, to: unknown) => {
+      const r = await call("PUT", PLACE, { items: [item], folder: to });
+      return r.status === 200 ? (r.body as { failed: { error: string }[] }).failed.map((f) => f.error) : said(r);
+    };
     expect(await put("made:photo:mug", 99)).toEqual([404, "folder_not_found"]);
-    for (const item of ["made:photo:other", "made:gif:mug", "project:99", "project:../x", "mug"]) expect(await put(item, blog)).toEqual([404, "item_not_found"]);
+    for (const item of ["made:photo:other", "made:gif:mug", "project:99", "project:../x", "mug"]) expect(await put(item, blog)).toEqual(["item_not_found"]);
     for (const to of ["1", 0, 1.5, undefined]) expect(await put("made:photo:mug", to)).toEqual([400, "invalid_body"]);
     install("0.4.0");
-    expect(await put("made:photo:mug", blog)).toEqual([409, "frame_unavailable"]);
+    expect(await put("made:photo:mug", blog)).toEqual(["frame_unavailable"]);
     expect((await library()).folders.map((f) => f.name)).toEqual(["Blog", "Other"]);
+  });
+
+  it("take several at once, and say which couldn't go and why", async () => {
+    install();
+    made(SHARED_DIR, thing("mug"), thing("cat", { type: "gif" }));
+    const film = await project("Red umbrella");
+    const blog = await folder("Blog");
+    const all = ["made:photo:mug", `project:${film}`, "made:photo:lost", "made:gif:cat"];
+    expect((await call("PUT", PLACE, { items: all, folder: blog })).body).toEqual({ moved: [all[0], all[1], all[3]], failed: [{ item: "made:photo:lost", error: "item_not_found", message: "it isn't there any more" }] });
+    expect((await library()).items.map((i) => i.folder)).toEqual([blog, blog, blog]);
+    await call("PUT", PLACE, { items: all, folder: blog });
+    expect(events(env.store).filter((e) => e.kind === "frame_moved")).toHaveLength(3);
+    for (const items of [[], ["a", "a"], [7], "made:photo:mug", Array.from({ length: 201 }, (_, i) => `project:${i + 1}`)]) expect(said(await call("PUT", PLACE, { items, folder: blog }))).toEqual([400, "invalid_body"]);
+    expect(said(await call("PUT", PLACE, { items: all, folder: null }, { client: "cli" }))).toEqual([403, "owner_only"]);
+    // A film still moves when Frame can't be asked about the rest.
+    install("0.4.0");
+    expect((await call("PUT", PLACE, { items: all.slice(0, 2), folder: null })).body).toMatchObject({ moved: [`project:${film}`], failed: [{ item: "made:photo:mug", error: "frame_unavailable" }] });
   });
 
   it("a folder removed while Frame is asked takes nothing in", async () => {
@@ -177,7 +199,7 @@ describe("the owner's folders", () => {
       await call("DELETE", FOLDER, undefined, { id: blog });
       return { ok: true, reason: "", text: JSON.stringify({ format: 1, ok: true, projects: [thing("mug")] }) };
     };
-    expect(said(await call("PUT", PLACE, { item: "made:photo:mug", folder: blog }, { runner }))).toEqual([404, "folder_not_found"]);
+    expect(said(await call("PUT", PLACE, { items: ["made:photo:mug"], folder: blog }, { runner }))).toEqual([404, "folder_not_found"]);
   });
 });
 
@@ -200,7 +222,7 @@ describe("a film or series", () => {
     made("old-lamp-2", thing("poster", { who: "done" }), thing("old-lamp", { type: "film", who: "done" }));
     made(SHARED_DIR, thing("poster"));
     const shelf = await folder("Shelf");
-    await call("PUT", PLACE, { item: "made:photo:poster", folder: shelf });
+    await call("PUT", PLACE, { items: ["made:photo:poster"], folder: shelf });
     expect((await library()).items.map((i) => [i.id, i.inside, i.folder])).toEqual([[`project:${one}`, { made: 1, waiting: 1 }, null], [`project:${two}`, { made: 2, waiting: 0 }, null], ["made:photo:poster", null, shelf]]);
   });
 
@@ -261,7 +283,7 @@ it("a session can read the Library and change nothing in it", async () => {
     ["POST", "/frame/library/folders", { name: "New" }, ""],
     ["PUT", FOLDER, { name: "New" }, blog],
     ["DELETE", FOLDER, undefined, blog],
-    ["PUT", PLACE, { item: `project:${film}`, folder: blog }, ""],
+    ["PUT", PLACE, { items: [`project:${film}`], folder: blog }, ""],
     ["POST", "/frame/projects", { kind: "film", name: "New" }, ""],
     ["PUT", "/frame/projects/:id", { name: "New" }, film],
   ] as const) {

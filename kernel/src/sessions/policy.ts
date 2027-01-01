@@ -893,8 +893,12 @@ export const PROTECTED_DATA_FILES: readonly string[] = [
   "api.json",
 ];
 
-/** The data dir's directories the kernel owns, protected with everything inside: agent settings and the install copy (`service/launchd.ts` `APP_DIRNAME`). */
-export const PROTECTED_DATA_DIRS: readonly string[] = ["config", "app"];
+/**
+ * The data dir's directories the kernel owns, protected with everything inside: agent settings, the install copy
+ * (`service/launchd.ts` `APP_DIRNAME`) and the database a failed install's way back replaced (`service/store-copy.ts`
+ * `REPLACED_STORE_DIRNAME`).
+ */
+export const PROTECTED_DATA_DIRS: readonly string[] = ["config", "app", "after-failed-update"];
 
 /**
  * The tools in the fixed outward set by name: every call is held for the

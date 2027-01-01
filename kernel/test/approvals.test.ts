@@ -41,6 +41,7 @@ import { runCli } from "../src/cli/index.js";
 import { questionPayload } from "../src/sessions/owner-question.js";
 import { PHASE1_RESERVED, SHIPPED_CONTRIBUTIONS, mergeContributions } from "../src/features/index.js";
 import { APP_DIRNAME } from "../src/service/launchd.js";
+import { REPLACED_STORE_DIRNAME } from "../src/service/store-copy.js";
 import { SessionManager } from "../src/sessions/index.js";
 import {
   ALWAYS_HELD_TOOLS,
@@ -166,7 +167,7 @@ describe("classifyToolCall: the merge block", () => {
 describe("classifyToolCall: protected kernel paths", () => {
   it("pins the protected file and dir names to their owners' constants", () => {
     expect(PROTECTED_DATA_FILES).toEqual(expect.arrayContaining([DB_FILENAME, `${DB_FILENAME}-wal`, `${DB_FILENAME}-shm`, LOCK_DB_FILENAME, LOCK_PID_FILENAME, "api.json"]));
-    expect(PROTECTED_DATA_DIRS).toEqual(["config", APP_DIRNAME]);
+    expect(PROTECTED_DATA_DIRS).toEqual(["config", APP_DIRNAME, REPLACED_STORE_DIRNAME]);
   });
 
   it("denies a Write, Edit or NotebookEdit to the kernel's files, whatever the spelling, and never holds it", () => {

@@ -604,6 +604,267 @@ button.frame-tile-art:hover {
   max-height: 40vh;
   overflow: auto;
 }
+
+/* Selecting (D342). The round check shows on hover, for the keyboard, and on every tile once anything is selected. */
+.frame-tile {
+  position: relative;
+}
+.frame-library > header > small {
+  flex: none;
+  font: inherit;
+}
+.frame-library > section {
+  /* Room for the line around a selected tile, without moving any. */
+  margin-inline: -4px;
+  padding-inline: 6px;
+}
+.frame-library > section:focus {
+  outline: none;
+}
+.frame-check {
+  appearance: none;
+  position: absolute;
+  z-index: 2;
+  top: 15px;
+  right: 15px;
+  box-sizing: border-box;
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  border: 2px solid white;
+  border-radius: 50%;
+  background: color-mix(in srgb, black 38%, transparent);
+  box-shadow: 0 1px 4px color-mix(in srgb, black 40%, transparent);
+  opacity: 0;
+  transition: opacity var(--duration-fast) var(--ease-standard);
+}
+/* A larger spot to press than what is drawn. */
+.frame-check::before {
+  content: "";
+  position: absolute;
+  inset: -10px;
+}
+.frame-tile:hover .frame-check,
+.frame-tile:focus-within .frame-check,
+.frame-tile[data-selecting] .frame-check {
+  opacity: 1;
+}
+.frame-check:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.frame-check:checked {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+.frame-check:checked::after {
+  content: "";
+  position: absolute;
+  left: 5px;
+  top: 5px;
+  width: 9px;
+  height: 5px;
+  border: solid var(--on-accent);
+  border-width: 0 0 2px 2px;
+  transform: rotate(-45deg);
+}
+.frame-tile[data-selected] .frame-tile-art,
+.frame-tile[data-selected] button.frame-tile-art:hover {
+  box-shadow:
+    0 0 0 2px var(--ground),
+    0 0 0 4px var(--accent);
+}
+
+/* The bar floats over the foot of the list, which gets room to scroll clear of it. */
+.frame-library {
+  position: relative;
+}
+.frame-library > section[data-selecting] {
+  padding-bottom: 104px;
+}
+.frame-foot {
+  position: absolute;
+  z-index: 3;
+  inset: auto var(--space-4) var(--space-4);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  pointer-events: none;
+}
+.frame-foot > * {
+  pointer-events: auto;
+}
+.frame-said {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.frame-bar,
+.frame-left,
+.frame-folders {
+  background: color-mix(in srgb, var(--surface-raised) 84%, transparent);
+  backdrop-filter: blur(30px) saturate(1.5);
+  box-shadow: var(--shadow-3);
+}
+.frame-bar {
+  display: flex;
+  align-items: stretch;
+  max-width: 100%;
+  padding: var(--space-2);
+  border-radius: 24px;
+  animation: frame-rise var(--duration-slow) var(--ease-enter);
+}
+@keyframes frame-rise {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+.frame-bar > p {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 84px;
+  padding: 0 var(--space-4) 0 var(--space-3);
+  white-space: nowrap;
+}
+.frame-bar strong {
+  font-weight: 600;
+}
+.frame-bar small {
+  color: var(--ink-secondary);
+  font: 12px/16px var(--font-sans);
+}
+.frame-bar > div {
+  position: relative;
+  display: flex;
+  padding: 0 var(--space-1);
+  border-left: 1px solid var(--hairline);
+}
+.frame-bar > div > button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  min-width: 64px;
+  height: 52px;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: 14px;
+  background: none;
+  color: var(--ink-secondary);
+  font: 500 12px/16px var(--font-sans);
+  white-space: nowrap;
+}
+.frame-library .frame-bar > div > button svg {
+  width: 20px;
+  height: 20px;
+}
+.frame-bar > div > button:hover:enabled,
+.frame-bar > div > button[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+  color: var(--ink);
+}
+.frame-bar > div > button.frame-bar-delete:hover:enabled {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.frame-bar button:disabled {
+  color: var(--ink-disabled);
+}
+.frame-folders {
+  position: absolute;
+  bottom: calc(100% + var(--space-4));
+  left: 50%;
+  box-sizing: border-box;
+  width: 220px;
+  padding: 6px;
+  border-radius: 16px;
+  background: var(--surface-raised);
+  transform: translateX(-50%);
+}
+.frame-folders > div {
+  max-height: min(260px, 40vh);
+  overflow: auto;
+}
+.frame-folders > div:not(:empty) {
+  margin-bottom: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--hairline);
+}
+.frame-folders button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+}
+.frame-folders button span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.frame-folders button svg {
+  color: var(--ink-secondary);
+}
+.frame-folders button:hover,
+.frame-library .frame-folders button:focus-visible {
+  outline: none;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.frame-left {
+  position: relative;
+  box-sizing: border-box;
+  width: min(100%, 460px);
+  max-height: 30vh;
+  overflow: auto;
+  padding: var(--space-3) 44px var(--space-3) var(--space-4);
+  border-radius: 16px;
+}
+.frame-left ul {
+  margin: var(--space-1) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.frame-left li {
+  padding: 2px 0;
+  overflow-wrap: anywhere;
+}
+.frame-left > button {
+  position: absolute;
+  top: var(--space-2);
+  right: var(--space-2);
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--ink-secondary);
+}
+.frame-left > button:hover {
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+}
+.frame-confirm {
+  margin: 0;
+}
+.frame-confirm + .frame-confirm {
+  margin-top: var(--space-2);
+}
 @media (max-width: 860px) {
   .frame-library {
     grid-template-columns: 150px minmax(0, 1fr);
@@ -615,8 +876,12 @@ button.frame-tile-art:hover {
   .frame-wood {
     transition: none;
   }
-  .frame-glass {
+  .frame-glass,
+  .frame-bar {
     animation: none;
+  }
+  .frame-check {
+    transition: none;
   }
 }
 
