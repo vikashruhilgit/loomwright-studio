@@ -1257,6 +1257,9 @@ export interface FrameItem {
   readonly who: "working" | "approved" | "waiting" | "done" | "broken" | null;
   /** The key of its picture, for `GET /frame/picture/:key`. A film or series shows its newest. Null: there is none to show. */
   readonly picture: string | null;
+  /** Its finished file that moves (D345): a GIF by the key of a picture, a clip or film by the key of a clip, for `clipAddress`. Null: there is none
+   *  that is still right. */
+  readonly moving: { readonly kind: "gif" | "clip"; readonly key: string } | null;
   /** What was made in a film or series. Null: Frame couldn't be asked. */
   readonly inside: { readonly made: number; readonly waiting: number } | null;
   /** Its folder on disk isn't there any more. */
@@ -1339,9 +1342,12 @@ export interface FrameThingQuery {
 
 export interface FrameVersion {
   readonly id: string;
-  /** It is a clip: there is no picture to show. */
+  /** It moves: a clip, or a GIF. */
   readonly moves: boolean;
+  /** The key of a still or a GIF. */
   readonly picture: string | null;
+  /** The key of a clip, for `clipAddress` (D345). */
+  readonly clip: string | null;
   /** The file's fingerprint: an approval names it. */
   readonly sha: string;
   readonly maker: string | null;
@@ -1368,6 +1374,8 @@ export interface FrameThing {
   readonly approved: { readonly version: string; readonly here: boolean; readonly current: boolean } | null;
   /** The key of the finished GIF. */
   readonly finished: string | null;
+  /** The key of the finished clip (D345). */
+  readonly finished_clip: string | null;
   /** An approved still whose finished file isn't made. */
   readonly unfinished: boolean;
   readonly finish_message: string | null;
