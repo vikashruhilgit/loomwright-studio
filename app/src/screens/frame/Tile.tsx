@@ -26,6 +26,13 @@ function opensAt(item: FrameItem): string | null {
   return item.who !== "broken" && (item.kind === "still" || item.kind === "moving") ? thingHash(item.id) : null;
 }
 
+/** A thing's name for reading. Frame names its own things in small letters with dashes; the owner's names stay as typed. */
+export function titleOf(name: string): string {
+  const words = name.replaceAll("-", " ").trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+export const titleOfItem = (item: Pick<FrameItem, "id" | "name">): string => (item.id.startsWith("project:") ? item.name : titleOf(item.name));
+
 /** How a tile is selected: a click selects it instead of opening it once anything is, and so does one with Shift, Cmd or Ctrl. */
 export interface TileSelect {
   readonly on: boolean;
@@ -46,6 +53,7 @@ export function Tile({ api, item, select, folders = [], busy = false, onMove, on
 }) {
   const project = item.id.startsWith("project:");
   const words = [stateWords(item), sizeWords(item.size)].filter((w) => w !== "").join(", ");
+  const title = titleOfItem(item);
   const to = opensAt(item);
   const click = (event: MouseEvent): void => {
     if (select.any || event.shiftKey || event.metaKey || event.ctrlKey) select.toggle(event.shiftKey);
@@ -59,7 +67,7 @@ export function Tile({ api, item, select, folders = [], busy = false, onMove, on
       </i>
       <span>
         {item.who === "waiting" || (item.inside?.waiting ?? 0) > 0 ? <em>Your turn</em> : null}
-        <strong title={item.name}>{item.name}</strong>
+        <strong title={title}>{title}</strong>
         {words === "" ? null : <small>{words}</small>}
       </span>
     </>
@@ -74,7 +82,7 @@ export function Tile({ api, item, select, folders = [], busy = false, onMove, on
       draggable={folders.length > 0}
       onDragStart={(event) => {
         event.dataTransfer.effectAllowed = "move";
-        event.dataTransfer.setData("text/plain", item.name);
+        event.dataTransfer.setData("text/plain", title);
         onDrag?.(true);
       }}
       onDragEnd={() => onDrag?.(false)}
@@ -90,11 +98,11 @@ export function Tile({ api, item, select, folders = [], busy = false, onMove, on
         </button>
       )}
       {/* Shift has to be seen, so the click is what counts. */}
-      <input type="checkbox" className="frame-check" aria-label={`Select ${item.name}`} checked={select.on} onChange={() => undefined} onClick={(event) => select.toggle(event.shiftKey)} />
+      <input type="checkbox" className="frame-check" aria-label={`Select ${title}`} checked={select.on} onChange={() => undefined} onClick={(event) => select.toggle(event.shiftKey)} />
       {folders.length === 0 && !(project && onRename !== undefined) ? null : (
         <div className="frame-tile-do">
           {folders.length === 0 ? null : (
-            <SelectField label={`Folder for ${item.name}`} labelHidden value={item.folder ?? ""} disabled={busy} onChange={(event) => onMove?.(event.target.value === "" ? null : Number(event.target.value))}>
+            <SelectField label={`Folder for ${title}`} labelHidden value={item.folder ?? ""} disabled={busy} onChange={(event) => onMove?.(event.target.value === "" ? null : Number(event.target.value))}>
               <option value="">In no folder</option>
               {folders.map((f) => (
                 <option key={f.id} value={f.id}>
@@ -104,7 +112,7 @@ export function Tile({ api, item, select, folders = [], busy = false, onMove, on
             </SelectField>
           )}
           {project ? (
-            <Button size="row" variant="ghost" onClick={onRename} aria-label={`Rename ${item.name}`}>
+            <Button size="row" variant="ghost" onClick={onRename} aria-label={`Rename ${title}`}>
               Rename
             </Button>
           ) : null}

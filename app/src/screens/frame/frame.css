@@ -189,31 +189,6 @@
 .frame-naming {
   margin-top: var(--space-3);
 }
-.frame-inside {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--space-2);
-  margin: var(--space-4) 0 var(--space-3);
-  padding: 0;
-  list-style: none;
-  text-align: center;
-}
-.frame-inside i {
-  display: grid;
-  place-items: center;
-  height: 64px;
-  margin-bottom: var(--space-1);
-  overflow: hidden;
-  border-radius: var(--radius-md);
-  background: var(--surface-sunken);
-  color: var(--ink-secondary);
-}
-.frame-inside img {
-  width: 100%;
-  height: 64px;
-  object-fit: cover;
-}
-.frame-inside svg,
 .frame-library svg {
   width: 18px;
   height: 18px;
@@ -413,8 +388,9 @@ button.frame-tile-art:hover {
 .frame-tile-art strong {
   overflow: hidden;
   font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 .frame-tile-art small {
   color: var(--ink-secondary);
@@ -604,9 +580,10 @@ button.frame-tile-art:hover {
 }
 .frame-strip button > span:not(.frame-spot) {
   position: absolute;
-  left: 5px;
-  bottom: 5px;
-  padding: 1px 7px;
+  left: 4px;
+  bottom: 4px;
+  padding: 1px 5px;
+  white-space: nowrap;
   border-radius: 6px;
   background: color-mix(in srgb, black 72%, transparent);
   color: white;
@@ -904,6 +881,377 @@ button.frame-tile-art:hover {
     animation: none;
   }
   .frame-check {
+    transition: none;
+  }
+}
+
+/* The idea box (D341). */
+.frame-ask {
+  display: flex;
+  border: 1px solid var(--border);
+  align-items: flex-end;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-2);
+}
+.frame-ask:focus-within {
+  box-shadow:
+    var(--shadow-2),
+    0 0 0 2px var(--focus);
+}
+.frame-ask-input {
+  flex: 1;
+  min-width: 0;
+  max-height: 88px;
+  padding: 5px 0;
+  border: 0;
+  outline: 0;
+  resize: none;
+  background: none;
+  color: var(--ink);
+  font: 15px/22px var(--font-sans);
+  field-sizing: content;
+}
+.frame-ask-input::placeholder {
+  color: var(--ink-secondary);
+}
+
+/* The room: before a still, and naming a film (D341). It is the same in light and dark: what hangs in it is lit. */
+.frame-room {
+  --frame-dim: color-mix(in srgb, white 76%, transparent);
+  box-sizing: border-box;
+  position: relative;
+  isolation: isolate;
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: black;
+  color: white;
+}
+.frame-room p,
+.frame-room h2 {
+  margin: 0;
+}
+.frame-sky {
+  position: absolute;
+  inset: -14%;
+  z-index: -2;
+  background:
+    radial-gradient(at 22% 82%, var(--frame-a, var(--accent)), transparent 62%),
+    radial-gradient(at 78% 76%, var(--frame-b, var(--crew-berry)), transparent 58%),
+    radial-gradient(at 58% 16%, var(--frame-c, var(--crew-sky)), transparent 64%),
+    var(--frame-a, black);
+  filter: blur(46px) saturate(1.15);
+}
+.frame-sky img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.frame-room::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(color-mix(in srgb, black 58%, transparent), color-mix(in srgb, black 42%, transparent) 40%, color-mix(in srgb, black 66%, transparent));
+}
+.frame-room > header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 32px;
+  padding: var(--space-3) var(--space-4) 0;
+}
+.frame-room > header span {
+  flex: 1;
+}
+.frame-room > header small {
+  padding: 5px var(--space-3);
+  border-radius: 99px;
+  background: color-mix(in srgb, white 14%, transparent);
+  font: inherit;
+}
+.frame-room > header button {
+  padding: 5px 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: white;
+  font: 600 13px/20px var(--font-sans);
+}
+.frame-room > header button:hover {
+  background: color-mix(in srgb, white 14%, transparent);
+}
+.frame-room button:focus-visible {
+  outline: 2px solid white;
+  outline-offset: 2px;
+}
+.frame-say {
+  box-sizing: border-box;
+  max-width: 1000px;
+  margin: 0 auto;
+  padding: var(--space-2) 48px 0;
+  text-align: center;
+  font: 600 27px/1.4 var(--font-sans);
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.frame-say [role="textbox"] {
+  margin: 0 -3px;
+  padding: 1px 5px;
+  border-radius: var(--radius-md);
+  outline: 0;
+  cursor: text;
+  transition: background 0.18s;
+}
+.frame-say [data-gone]:not(:focus) {
+  display: none;
+}
+.frame-say::first-letter {
+  text-transform: uppercase;
+}
+.frame-undo {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: white;
+  font: inherit;
+  text-decoration: underline;
+}
+.frame-say [role="textbox"]:hover {
+  background: color-mix(in srgb, white 16%, transparent);
+}
+.frame-say [role="textbox"]:focus {
+  background: white;
+  color: black;
+}
+.frame-say .frame-guess {
+  color: color-mix(in srgb, white 72%, transparent);
+  font-weight: 500;
+}
+.frame-hint,
+.frame-told {
+  max-width: 860px;
+  margin: var(--space-2) auto 0;
+  padding: 0 var(--space-5);
+  color: var(--frame-dim);
+  text-align: center;
+  text-wrap: balance;
+}
+.frame-room .frame-hint {
+  margin: var(--space-2) auto 0;
+}
+.frame-room .frame-say {
+  margin: 0 auto;
+}
+.frame-room .frame-told {
+  margin: var(--space-3) auto 0;
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, black 62%, transparent);
+  color: white;
+}
+.frame-room form {
+  display: flex;
+}
+.frame-room form,
+.frame-hung,
+.frame-fill {
+  flex: 1;
+  min-height: 0;
+}
+/* Too low a window scrolls instead of taking the frames away. */
+.frame-hung {
+  position: relative;
+  min-height: 220px;
+  margin: var(--space-4) 48px;
+}
+/* Taken out of the flow, so its height is known before the frames are measured against it. */
+.frame-space {
+  position: absolute;
+  inset: 0;
+  container-type: size;
+  display: grid;
+  place-items: center;
+}
+.frame-space > div {
+  display: grid;
+  grid-template-columns: repeat(var(--frame-cols), auto);
+  gap: 16px;
+  place-content: center;
+}
+.frame-pane {
+  --frame-wide: min(calc((100cqw - (var(--frame-cols) - 1) * 16px) / var(--frame-cols)), calc((100cqh - (var(--frame-rows) - 1) * 16px) / var(--frame-rows) * var(--frame-ratio)));
+  position: relative;
+  width: var(--frame-wide);
+  height: calc(var(--frame-wide) / var(--frame-ratio));
+  overflow: hidden;
+  border-radius: 14px;
+  background: linear-gradient(135deg, color-mix(in srgb, white 24%, transparent), color-mix(in srgb, white 7%, transparent) 45%, color-mix(in srgb, white 14%, transparent));
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, white 32%, transparent),
+    0 24px 60px color-mix(in srgb, black 35%, transparent);
+  transition:
+    width 0.5s var(--ease-standard),
+    height 0.5s var(--ease-standard);
+  animation: frame-hang 0.5s var(--ease-enter) both;
+  animation-delay: calc(var(--frame-i) * 60ms);
+}
+@keyframes frame-hang {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.96);
+  }
+}
+.frame-pane > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.frame-title {
+  container-type: inline-size;
+  height: 100%;
+  display: grid;
+  place-items: center;
+}
+.frame-title-input {
+  width: 88%;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: white;
+  caret-color: white;
+  text-align: center;
+  font: 700 clamp(15px, calc(150cqw / max(var(--frame-letters), 9)), 64px) / 1.15 var(--font-sans);
+  letter-spacing: -0.03em;
+}
+.frame-pane:has(.frame-title-input) {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, white 60%, transparent);
+}
+.frame-pane:has(.frame-title-input:focus) {
+  box-shadow: inset 0 0 0 2px white;
+}
+.frame-title-input::placeholder {
+  color: color-mix(in srgb, white 55%, transparent);
+}
+/* One row: what hangs there, and the press. */
+.frame-dock {
+  align-self: center;
+  box-sizing: border-box;
+  max-width: calc(100% - 40px);
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-1);
+  margin: var(--space-3) 20px 20px;
+  padding: 8px;
+  border-radius: 24px;
+  background: color-mix(in srgb, black 62%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, white 13%, transparent);
+}
+.frame-dock:has(> :only-child) {
+  background: none;
+  box-shadow: none;
+}
+.frame-dock > div {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 10px;
+}
+.frame-dock > div + div {
+  border-left: 1px solid color-mix(in srgb, white 12%, transparent);
+}
+.frame-dock > div > button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  min-width: 46px;
+  height: 58px;
+  padding: 7px 7px 6px;
+  border: 0;
+  border-radius: 14px;
+  background: none;
+  color: var(--frame-dim);
+  font: 500 11px/14px var(--font-sans);
+  white-space: nowrap;
+}
+.frame-dock > div > button > span:only-child {
+  margin: auto;
+}
+.frame-dock > div > button:hover {
+  background: color-mix(in srgb, white 8%, transparent);
+  color: white;
+}
+.frame-dock > div > button[aria-pressed="true"] {
+  background: white;
+  color: black;
+  font-weight: 600;
+}
+.frame-dock i {
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+.frame-dock b {
+  display: block;
+  box-sizing: border-box;
+  border: 1.75px solid currentColor;
+  border-radius: 3px;
+}
+.frame-dock p {
+  max-width: 128px;
+  color: var(--frame-dim);
+  font: 12px/16px var(--font-sans);
+}
+.frame-go {
+  flex: none;
+  align-self: center;
+  height: 58px;
+  padding: 0 var(--space-5);
+  border: 0;
+  border-radius: 17px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font: 600 15px/20px var(--font-sans);
+  white-space: nowrap;
+}
+.frame-go:hover {
+  background: var(--accent-hover);
+}
+.frame-go:disabled {
+  background: color-mix(in srgb, white 15%, transparent);
+  color: color-mix(in srgb, white 60%, transparent);
+}
+@media (max-width: 1000px) {
+  .frame-say {
+    padding: 4px 18px 0;
+    font-size: 20px;
+  }
+  .frame-hung {
+    margin: var(--space-3) 18px;
+  }
+  .frame-dock {
+    flex-wrap: wrap;
+    justify-content: center;
+    row-gap: 8px;
+    border-radius: 20px;
+  }
+  .frame-dock > div {
+    padding: 0 4px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .frame-pane {
+    animation: none;
     transition: none;
   }
 }

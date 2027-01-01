@@ -34,7 +34,7 @@ export type RouteOrigin =
   | "phase-1"
   | "d267"
   | "d326"
-  | "d286" | "d287" | "d292" | "d294" | "d304" | "d313" | "d317" | "d319" | "d320" | "d327" | "d334" | "d338" | "d339" | "d340" | "d342"
+  | "d286" | "d287" | "d292" | "d294" | "d304" | "d313" | "d317" | "d319" | "d320" | "d327" | "d334" | "d338" | "d339" | "d340" | "d341" | "d342"
   | "brain"
   | "notifications"
   | "approvals"
@@ -268,6 +268,13 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "GET", path: "/frame/thing", origin: "d340" },
   { method: "GET", path: "/frame/picture/:key", origin: "d340" },
   { method: "POST", path: "/frame/approve", origin: "d340" },
+  { method: "POST", path: "/frame/finish", origin: "d341" },
+  { method: "GET", path: "/frame/makers", origin: "d341" },
+  { method: "POST", path: "/frame/making", origin: "d341" },
+  { method: "GET", path: "/frame/making/:id", origin: "d341" },
+  { method: "POST", path: "/frame/making/:id/make", origin: "d341" },
+  { method: "POST", path: "/frame/making/:id/stop", origin: "d341" },
+  { method: "POST", path: "/frame/making/:id/look", origin: "d341" },
   { method: "POST", path: "/frame/library/delete", origin: "d342" },
   { method: "GET", path: "/triggers/:id/fires", origin: "p7-item-05" },
   { method: "GET", path: "/memory", origin: "p7-item-06" },
@@ -1223,6 +1230,8 @@ export interface FrameResponse {
   /** What Install Frame runs, in order. */
   readonly commands: readonly string[];
   readonly run: FrameInstallRun | null;
+  /** The idea that is being made, or waits for the owner's press (D341). */
+  readonly making: number | null;
 }
 
 // ---- Frame's Library (D339): GET /frame/library, and the owner's folders and named projects ----------------------
@@ -1342,7 +1351,7 @@ export interface FrameVersion {
   /** Everything wrong with it, in words. An approval names them all. */
   readonly faults: readonly string[];
   /** Why it can't be approved. Null: it can. */
-  readonly blocked: "rejected" | "changed" | "viewer" | "list" | "closed" | "clip" | null;
+  readonly blocked: "rejected" | "changed" | "viewer" | "too_large" | "wrong_kind" | "list" | "closed" | "clip" | null;
 }
 
 export interface FrameThing {
@@ -1358,6 +1367,11 @@ export interface FrameThing {
   readonly approved: { readonly version: string; readonly here: boolean; readonly current: boolean } | null;
   /** The key of the finished GIF. */
   readonly finished: string | null;
+  /** An approved still whose finished file isn't made. */
+  readonly unfinished: boolean;
+  readonly finish_message: string | null;
+  /** How it was made on this page (D341). Null: it was made elsewhere. */
+  readonly making: { readonly id: number; readonly status: FrameMakingStatus; readonly message: string | null; readonly look_message: string | null } | null;
 }
 
 /** One picture, as base64. */
@@ -1367,6 +1381,67 @@ export interface FramePicture {
 }
 
 /** The owner's yes to one picture: the very file that was on show, and every fault they were shown. */
+// ---- Making a still (D341): GET /frame/makers, POST /frame/making and below it, POST /frame/finish ----------------
+
+export interface FrameMaker {
+  readonly id: string;
+  readonly label: string;
+  readonly ready: boolean;
+  readonly why: string | null;
+  readonly shapes: readonly string[];
+  /** Empty: it has none to choose for a picture. */
+  readonly quality: readonly string[];
+}
+
+export interface FrameMakersResponse {
+  readonly makers: readonly FrameMaker[];
+}
+
+/** `given`: the owner said it. Otherwise it was filled in for them. */
+export interface FramePart {
+  readonly text: string;
+  readonly given: boolean;
+}
+
+export interface FramePlan {
+  /** `before` joins a part to the one before it, spaces included. */
+  readonly parts: readonly (FramePart & { readonly before: string })[];
+  /** What kind of picture it is, to follow "It is". */
+  readonly style: FramePart;
+  readonly never: readonly FramePart[];
+  readonly colours: readonly string[];
+}
+
+export type FrameMakingStatus = "planning" | "planned" | "making" | "looking" | "done" | "failed" | "stopped" | "lost";
+
+export interface FrameMaking {
+  readonly id: number;
+  readonly idea: string;
+  readonly status: FrameMakingStatus;
+  readonly plan: FramePlan | null;
+  readonly order: { readonly shape: string; readonly count: number; readonly maker: string; readonly quality: string | null } | null;
+  readonly item: string | null;
+  readonly made: number;
+  /** Something was sent, or may have been. */
+  readonly may_count: boolean;
+  readonly can_make: boolean;
+  readonly message: string | null;
+  /** Why no fresh viewer has looked. */
+  readonly look_message: string | null;
+  readonly tokens: number | null;
+}
+
+/** Each part as it is on the screen, in the plan's order. An empty one was taken out. */
+export interface FrameMakeBody {
+  readonly parts: readonly string[];
+  readonly style: string;
+  readonly never: readonly string[];
+  readonly shape: string;
+  readonly count: number;
+  readonly maker: string;
+  readonly quality: string | null;
+}
+
 export interface FrameApproveBody {
   readonly item: string;
   readonly version: string;
@@ -3445,6 +3520,13 @@ export interface ContractRouteMap {
   "GET /frame/thing": Route<FrameThingQuery, undefined, FrameThing>;
   "GET /frame/picture/:key": Route<NoQuery, undefined, FramePicture>;
   "POST /frame/approve": Route<NoQuery, FrameApproveBody, FrameThing>;
+  "POST /frame/finish": Route<NoQuery, { readonly item: string }, FrameThing>;
+  "GET /frame/makers": Route<NoQuery, undefined, FrameMakersResponse>;
+  "POST /frame/making": Route<NoQuery, { readonly idea: string }, FrameMaking>;
+  "GET /frame/making/:id": Route<NoQuery, undefined, FrameMaking>;
+  "POST /frame/making/:id/make": Route<NoQuery, FrameMakeBody, FrameMaking>;
+  "POST /frame/making/:id/stop": Route<NoQuery, undefined, FrameMaking>;
+  "POST /frame/making/:id/look": Route<NoQuery, undefined, FrameMaking>;
   "GET /playbooks/:id/runs": Route<PlaybookRunsQuery, undefined, PlaybookRunsResponse>;
   "GET /playbooks/:id/versions": Route<NoQuery, undefined, PlaybookVersionsResponse>;
   "GET /schedule": Route<ScheduleQuery, undefined, ScheduleResponse>;

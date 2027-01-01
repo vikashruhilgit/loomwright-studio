@@ -14,11 +14,11 @@ import { send, usePolledRead } from "../loomwright/cockpit-api";
 import { replyFailed } from "../schedules/model";
 import { Glyph } from "./glyphs";
 import { NameDialog } from "./NameDialog";
-import { NameProject, TAKEN } from "./NameProject";
+import { TAKEN } from "./NameProject";
 import { SelectionBar } from "./SelectionBar";
 import { sizeWords, totalOf } from "./size";
-import { Tile, count } from "./Tile";
-import { FRAME_HASH } from "./useHash";
+import { Tile, count, titleOfItem } from "./Tile";
+import { FRAME_HASH, nameHash } from "./useHash";
 import { useSelecting } from "./useSelecting";
 import { useTogether } from "./useTogether";
 
@@ -52,7 +52,7 @@ export function missingWords({ state, version, reason }: FrameLibraryResponse["m
 }
 
 /** The one dialog open, if any. */
-type Asking = { readonly what: "new-folder"; readonly moving?: readonly FrameItem[] } | { readonly what: "rename-folder" | "remove-folder" } | { readonly what: "film" | "series" } | { readonly what: "rename"; readonly item: FrameItem };
+type Asking = { readonly what: "new-folder"; readonly moving?: readonly FrameItem[] } | { readonly what: "rename-folder" | "remove-folder" } | { readonly what: "rename"; readonly item: FrameItem };
 
 export function Library({ api, pollMs, view, setView }: { readonly api: StudioBridge; readonly pollMs: number; readonly view: LibraryView; readonly setView: Dispatch<SetStateAction<LibraryView>> }) {
   const { read, reload } = usePolledRead<FrameLibraryResponse>("frame-library", () => send(api, { method: "GET", path: "/frame/library" }), () => false, pollMs);
@@ -72,7 +72,7 @@ export function Library({ api, pollMs, view, setView }: { readonly api: StudioBr
   const isIn = (item: FrameItem, what: Shown): boolean => what === "all" || (typeof what === "number" ? item.folder === what : item.kind === what);
   const list = items
     .filter((i) => isIn(i, here))
-    .sort((a, b) => (sort === "name" ? 0 : sort === "size" ? (b.size?.bytes ?? -1) - (a.size?.bytes ?? -1) : (b.at ?? "").localeCompare(a.at ?? "")) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+    .sort((a, b) => (sort === "name" ? 0 : sort === "size" ? (b.size?.bytes ?? -1) - (a.size?.bytes ?? -1) : (b.at ?? "").localeCompare(a.at ?? "")) || titleOfItem(a).localeCompare(titleOfItem(b)) || a.id.localeCompare(b.id));
 
   const selecting = useSelecting(list.map((i) => i.id));
   const together = useTogether(api, selecting, reload);
@@ -145,7 +145,7 @@ export function Library({ api, pollMs, view, setView }: { readonly api: StudioBr
           </>
         )}
         <span />
-        {here === "film" || here === "series" ? <Button onClick={() => setAsking({ what: here })}>{`Name a ${here}`}</Button> : null}
+        {here === "film" || here === "series" ? <Button onClick={() => navigate(nameHash(here))}>{`Name a ${here}`}</Button> : null}
         <SelectField label="Sort" labelHidden value={sort} onChange={(event) => setView((v) => ({ ...v, sort: event.target.value as LibraryView["sort"] }))}>
           <option value="new">Newest first</option>
           <option value="name">By name</option>
@@ -190,7 +190,6 @@ export function Library({ api, pollMs, view, setView }: { readonly api: StudioBr
         </ul>
       </section>
       <SelectionBar selecting={selecting} together={together} items={chosen} noTrash={library?.no_trash ?? null} folders={folders} onNewFolder={() => setAsking({ what: "new-folder", moving: chosen })} />
-      {asking?.what === "film" || asking?.what === "series" ? <NameProject api={api} kind={asking.what} onDone={done} onCancel={() => setAsking(null)} /> : null}
       {asking?.what === "new-folder" ? (
         <NameDialog
           api={api}
