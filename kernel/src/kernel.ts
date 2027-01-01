@@ -12,6 +12,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { settleStranded } from "./brain/answers.js";
 import { LOOKING_TOOLS, browserUse, countLooking, endAtStop, holdLooking, recoverLooking, stopLooking } from "./browser/looking.js";
+import { FRAME_SESSION_TOOLS } from "./gui/frame-session.js";
+import { recoverFrameMakes } from "./gui/frame-make.js";
 import { closeModelQuestions } from "./browser/model-question.js";
 import { CHAT_TOOLS } from "./brain/chats.js";
 import { browserTaskTool } from "./browser/task-tool.js";
@@ -677,7 +679,7 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
             [KERNEL_MCP_SERVER_NAME]: createKernelMcpServer(
               { store, sessions: manager, sessionId, now, ...githubOf },
               // D199: a card's check records through two tools no contribution holds, so no other session is ever offered them. D230: a browsing session's tools likewise, and the one that starts it only to a turn the message handler allows it. D273: so with the tools that write in other agents' chats.
-              toolsForConnectors([...contributions.tools, ...proxyToolsOf(store, grants), ...(only === undefined ? [] : [...CARD_CHECK_TOOLS, ...LOOKING_TOOLS, browseTool, ...CHAT_TOOLS])], connectors, writeGrantOf(dataDir, agent), grants),
+              toolsForConnectors([...contributions.tools, ...proxyToolsOf(store, grants), ...(only === undefined ? [] : [...CARD_CHECK_TOOLS, ...FRAME_SESSION_TOOLS, ...LOOKING_TOOLS, browseTool, ...CHAT_TOOLS])], connectors, writeGrantOf(dataDir, agent), grants),
               toolCatalogue,
               only,
             ),
@@ -708,6 +710,8 @@ export async function startKernel(options: KernelOptions = {}, deps: KernelDeps 
     withdrawOwnerQuestions(store, null, "kernel_start", now().toISOString());
     // D199: a check of a question card that a stopped kernel left running is closed, and its session never resumed.
     recoverCardChecks(store, now());
+    // D341: the same for an idea that was being made in Frame. What may have been sent is never sent again.
+    recoverFrameMakes(store, now());
     // D287: the same for a model's view of how Loomwright is doing.
     recoverAsks(store, now());
     // D230: the same for a task in Studio's browser.
