@@ -1,7 +1,9 @@
 // Another app beside Studio, for the test of the window above other apps (`floating.spec.ts`), on GitHub's Mac only: a window with
 // a text field that has the keyboard. It says on its output, one line of JSON each time, what is in the field and what it has.
-// A line on its input is what it does: "front", "full", "window", or "seen <pid>", the windows of that process on the screen now.
+// A line on its input is what it does: "front", "full", "window", "seen <pid>", the windows of that process on the screen now, or
+// "fonts <file>", which adds a font to the Mac until the next login, as installing one does.
 import AppKit
+import CoreText
 
 guard ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true" else { exit(1) }
 
@@ -47,6 +49,7 @@ final class Other: NSObject, NSApplicationDelegate, NSTextFieldDelegate {
             let all = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
             let own = all.filter { ($0[kCGWindowOwnerPID as String] as? Int) == Int(words[1]) }
             tell(["seen": own.map { ($0[kCGWindowBounds as String] as? [String: Any])?["Width"] as? Double ?? 0 }])
+        case "fonts": tell(["fonts": CTFontManagerRegisterFontsForURL(URL(fileURLWithPath: String(line.dropFirst(6))) as CFURL, .session, nil)])
         default: tell()
         }
     }

@@ -292,6 +292,14 @@ input[type="range"],
   left: 0;
   transform: none;
 }
+/* And these near its right edge, so theirs open leftwards. Past the edge the window would scroll: its scrollbar moves the icon from
+   under the pointer, the words go, the icon is back, and the window flickers for as long as the pointer stays. */
+.dock-end > .dock-btn:hover::after,
+.dock-end > .dock-btn:focus-visible::after {
+  right: 0;
+  left: auto;
+  transform: none;
+}
 .dock-glyph {
   width: 16px;
   height: 16px;
