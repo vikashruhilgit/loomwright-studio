@@ -208,6 +208,7 @@ vi.mock("electron", () => {
       requestSingleInstanceLock: () => true,
       setAppUserModelId: () => undefined,
       on: (event: string, listener: unknown) => electron.on(`app ${event}`, listener),
+      prependOnceListener: (event: string, listener: unknown) => electron.on(`app ${event}`, listener),
       quit: () => undefined,
     },
     powerMonitor: { on: (event: string, listener: unknown) => electron.on(`mac ${event}`, listener) },
