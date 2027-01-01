@@ -9,7 +9,7 @@ import { FrameScreen } from "./FrameScreen";
 import { screen as frame } from "./index";
 
 const COMMANDS = ["claude plugin marketplace update atelier", "claude plugin install frame@atelier"];
-const view = (extra: Partial<FrameResponse> = {}): FrameResponse => ({ install: { state: "missing", version: null, reason: null }, commands: COMMANDS, run: null, ...extra });
+const view = (extra: Partial<FrameResponse> = {}): FrameResponse => ({ install: { state: "missing", version: null, reason: null }, commands: COMMANDS, run: null, making: null, ...extra });
 const run = (extra: Partial<FrameInstallRun> = {}): FrameInstallRun => ({ state: "running", started_at: "2027-01-01T10:00:00.000Z", finished_at: null, steps: [], message: null, ...extra });
 const HERE = view({ install: { state: "installed", version: "0.4.0", reason: null } });
 
@@ -49,11 +49,16 @@ describe("the page", () => {
     await screen.findByTestId("frame-ready");
   });
 
-  it("offers nothing to type into or press that would do nothing", async () => {
+  it("has the idea box for a still, and says plainly what can't be made here yet", async () => {
     open(() => HERE);
-    expect((await screen.findByTestId("frame-ready")).textContent).toContain("Frame 0.4.0 is installed. You can’t make things from this page yet");
-    expect(screen.queryByRole("textbox")).toBeNull();
-    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Library", "Still", "Moving", "Reel", "Film", "Series"]);
+    const kinds = ["Still", "Moving", "Reel", "Film", "Series"];
+    await screen.findByLabelText("Your idea");
+    for (const [name, extra] of [["Moving", []], ["Reel", []], ["Film", ["Name a film"]], ["Series", ["Name a series"]]] as const) {
+      fireEvent.click(screen.getByRole("button", { name }));
+      expect(screen.getByTestId("frame-ready").textContent).toContain("can’t be made from this page yet");
+      expect(screen.queryByRole("textbox")).toBeNull();
+      expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Library", ...kinds, ...extra]);
+    }
   });
 
   it("says when Frame is switched off, and when nobody can tell, and offers no install for either", async () => {
@@ -127,12 +132,12 @@ describe("naming a film or a series", () => {
     }
     fireEvent.click(screen.getByRole("button", { name: "Series" }));
     fireEvent.click(screen.getByRole("button", { name: "Name a series" }));
-    const dialog = within(screen.getByRole("dialog"));
-    fireEvent.click(dialog.getByRole("button", { name: "Create series" }));
-    expect(dialog.getByText("Give it a name first.")).toBeTruthy();
-    expect(fake.requestsTo("POST /frame/projects")).toHaveLength(0);
-    fireEvent.change(dialog.getByLabelText("Name of the series"), { target: { value: "Night market" } });
-    fireEvent.submit(screen.getByTestId("frame-naming"));
+    const create = await screen.findByRole<HTMLButtonElement>("button", { name: "Create series" });
+    expect(create.disabled).toBe(true);
+    // No shape, quality or AI to choose: nothing could take it yet.
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["‹ Frame", "Create series"]);
+    fireEvent.change(screen.getByLabelText("Name of the series"), { target: { value: "Night market" } });
+    fireEvent.click(create);
     await screen.findByTestId("frame-library");
     expect(fake.requestsTo("POST /frame/projects").map((r) => r.req.body)).toEqual([{ kind: "series", name: "Night market" }]);
   });
@@ -143,7 +148,7 @@ describe("naming a film or a series", () => {
     fake.route("POST /frame/projects", () => said(409, error));
     fireEvent.click(screen.getByRole("button", { name: "Film" }));
     fireEvent.click(screen.getByRole("button", { name: "Name a film" }));
-    const field = screen.getByLabelText<HTMLInputElement>("Name of the film");
+    const field = await screen.findByLabelText<HTMLInputElement>("Name of the film");
     fireEvent.change(field, { target: { value: "Red umbrella" } });
     fireEvent.click(screen.getByRole("button", { name: "Create film" }));
     await screen.findByText("A film or series already has that name.");
@@ -170,9 +175,9 @@ describe("the Library", () => {
 
   it("shows everything, one kind or one folder, with how many, newest first or by name", async () => {
     openLibrary(() => shelf());
-    await waitFor(() => expect(names()).toEqual(["mug", "Red umbrella", "cat"]));
+    await waitFor(() => expect(names()).toEqual(["Mug", "Red umbrella", "Cat"]));
     fireEvent.change(screen.getByLabelText("Sort"), { target: { value: "name" } });
-    expect(names()).toEqual(["cat", "mug", "Red umbrella"]);
+    expect(names()).toEqual(["Cat", "Mug", "Red umbrella"]);
     const nav = within(screen.getByRole("navigation", { name: "What to show" }));
     expect(nav.getAllByRole("button").map((b) => b.textContent)).toEqual(["Everything3", "Stills1", "Moving1", "Reels0", "Films1", "Series0", "Blog1", "Shop0"]);
     fireEvent.click(nav.getByRole("button", { name: /^Films/ }));
@@ -180,7 +185,7 @@ describe("the Library", () => {
     fireEvent.click(nav.getByRole("button", { name: /^Reels/ }));
     expect(screen.getByTestId("frame-library-empty").textContent).toBe("No reels yet.");
     fireEvent.click(nav.getByRole("button", { name: /^Blog/ }));
-    expect(names()).toEqual(["mug"]);
+    expect(names()).toEqual(["Mug"]);
     fireEvent.click(nav.getByRole("button", { name: /^Shop/ }));
     expect(screen.getByTestId("frame-library-empty").textContent).toContain("Nothing in this folder yet");
   });
@@ -199,17 +204,17 @@ describe("the Library", () => {
     fireEvent.dragOver(screen.getByRole("button", { name: /^Shop/ }), { dataTransfer });
     fireEvent.drop(screen.getByRole("button", { name: /^Shop/ }), { dataTransfer });
     await waitFor(() => expect(sent()).toEqual([{ item: "made:photo:mug", folder: 2 }]));
-    fireEvent.change(screen.getByLabelText("Folder for cat"), { target: { value: "1" } });
+    fireEvent.change(screen.getByLabelText("Folder for Cat"), { target: { value: "1" } });
     await waitFor(() => expect(sent()).toHaveLength(2));
-    await waitFor(() => expect(screen.getByLabelText<HTMLSelectElement>("Folder for mug").disabled).toBe(false));
-    fireEvent.change(screen.getByLabelText("Folder for mug"), { target: { value: "" } });
+    await waitFor(() => expect(screen.getByLabelText<HTMLSelectElement>("Folder for Mug").disabled).toBe(false));
+    fireEvent.change(screen.getByLabelText("Folder for Mug"), { target: { value: "" } });
     await waitFor(() => expect(sent().slice(1)).toEqual([{ item: "made:gif:cat", folder: 1 }, { item: "made:photo:mug", folder: null }]));
   });
 
   it("says when moving something is refused", async () => {
     const fake = openLibrary(() => shelf());
     fake.route("PUT /frame/library/place", () => said(404, "item_not_found"));
-    fireEvent.change(await screen.findByLabelText("Folder for cat"), { target: { value: "1" } });
+    fireEvent.change(await screen.findByLabelText("Folder for Cat"), { target: { value: "1" } });
     expect((await screen.findByTestId("frame-library-problem")).textContent).toContain("where it was");
   });
 
@@ -226,7 +231,7 @@ describe("the Library", () => {
       return ok({ id: 1, name: "Blog" });
     });
     await waitFor(() => expect(names()).toHaveLength(3));
-    expect(screen.queryByLabelText("Folder for mug")).toBeNull();
+    expect(screen.queryByLabelText("Folder for Mug")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "New folder" }));
     fireEvent.change(screen.getByLabelText("Name of the folder"), { target: { value: "Blog" } });
     fireEvent.click(screen.getByRole("button", { name: "Make folder" }));

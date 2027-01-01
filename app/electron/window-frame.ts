@@ -14,13 +14,14 @@ export const FRAME_COLOURS = Object.freeze({
   dark: { ground: "#131318", ink: "#ececf2" },
 });
 
-export const MAC_FRAME: BrowserWindowConstructorOptions = Object.freeze({
-  titleBarStyle: "hiddenInset",
-  trafficLightPosition: { x: 18, y: 18 },
-  vibrancy: "sidebar",
-  visualEffectState: "followWindow",
-  backgroundColor: "#00000000",
-});
+export const MAC_FRAME: BrowserWindowConstructorOptions = Object.freeze({ titleBarStyle: "hiddenInset", trafficLightPosition: { x: 18, y: 18 } });
+
+const macGround = (): string => FRAME_COLOURS[nativeTheme.shouldUseDarkColors ? "dark" : "light"].ground;
+
+/** The Mac's frame over Studio's own ground: nothing in the window is see-through any more (D343), so macOS blurs nothing under it. */
+export function macFrame(): BrowserWindowConstructorOptions {
+  return { ...MAC_FRAME, backgroundColor: macGround() };
+}
 
 interface WindowsLook {
   readonly ground: string;
@@ -62,10 +63,14 @@ export function onThemeChange(changed: () => void): () => void {
   };
 }
 
-/** Keeps a Windows frame in the theme that is on now. Ends with the window. */
-export function followTheme(window: BaseWindow): void {
+/** Keeps the frame in the theme that is on now. Ends with the window. */
+export function followTheme(window: BaseWindow, windows: boolean): void {
   const paint = (): void => {
     if (window.isDestroyed()) return;
+    if (!windows) {
+      window.setBackgroundColor(macGround());
+      return;
+    }
     const { ground, overlay } = windowsLook();
     window.setBackgroundColor(ground);
     window.setTitleBarOverlay(overlay);

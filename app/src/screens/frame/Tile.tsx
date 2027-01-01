@@ -24,6 +24,13 @@ function opensAt(item: FrameItem): string | null {
   return item.who !== "broken" && (item.kind === "still" || item.kind === "moving") ? thingHash(item.id) : null;
 }
 
+/** A thing's name for reading. Frame names its own things in small letters with dashes; the owner's names stay as typed. */
+export function titleOf(name: string): string {
+  const words = name.replaceAll("-", " ").trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+export const titleOfItem = (item: Pick<FrameItem, "id" | "name">): string => (item.id.startsWith("project:") ? item.name : titleOf(item.name));
+
 export function Tile({ api, item, folders = [], busy = false, onMove, onRename, onDrag }: {
   readonly api: StudioBridge;
   readonly item: FrameItem;
@@ -35,6 +42,7 @@ export function Tile({ api, item, folders = [], busy = false, onMove, onRename, 
 }) {
   const project = item.id.startsWith("project:");
   const words = stateWords(item);
+  const title = titleOfItem(item);
   const to = opensAt(item);
   const face = (
     <>
@@ -44,7 +52,7 @@ export function Tile({ api, item, folders = [], busy = false, onMove, onRename, 
       </i>
       <span>
         {item.who === "waiting" || (item.inside?.waiting ?? 0) > 0 ? <em>Your turn</em> : null}
-        <strong title={item.name}>{item.name}</strong>
+        <strong title={title}>{title}</strong>
         {words === "" ? null : <small>{words}</small>}
       </span>
     </>
@@ -57,7 +65,7 @@ export function Tile({ api, item, folders = [], busy = false, onMove, onRename, 
       draggable={folders.length > 0}
       onDragStart={(event) => {
         event.dataTransfer.effectAllowed = "move";
-        event.dataTransfer.setData("text/plain", item.name);
+        event.dataTransfer.setData("text/plain", title);
         onDrag?.(item.id);
       }}
       onDragEnd={() => onDrag?.(null)}
@@ -72,7 +80,7 @@ export function Tile({ api, item, folders = [], busy = false, onMove, onRename, 
       {folders.length === 0 && !(project && onRename !== undefined) ? null : (
         <div className="frame-tile-do">
           {folders.length === 0 ? null : (
-            <SelectField label={`Folder for ${item.name}`} labelHidden value={item.folder ?? ""} disabled={busy} onChange={(event) => onMove?.(event.target.value === "" ? null : Number(event.target.value))}>
+            <SelectField label={`Folder for ${title}`} labelHidden value={item.folder ?? ""} disabled={busy} onChange={(event) => onMove?.(event.target.value === "" ? null : Number(event.target.value))}>
               <option value="">In no folder</option>
               {folders.map((f) => (
                 <option key={f.id} value={f.id}>
@@ -82,7 +90,7 @@ export function Tile({ api, item, folders = [], busy = false, onMove, onRename, 
             </SelectField>
           )}
           {project ? (
-            <Button size="row" variant="ghost" onClick={onRename} aria-label={`Rename ${item.name}`}>
+            <Button size="row" variant="ghost" onClick={onRename} aria-label={`Rename ${title}`}>
               Rename
             </Button>
           ) : null}

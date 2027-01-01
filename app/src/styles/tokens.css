@@ -112,6 +112,8 @@
   --space-16: 64px;
   --row-height: 28px;
   --control-height: 32px;
+  --dock-height: 36px;
+  --dock-gap: 10px;
   --titlebar-height: 52px;
   --sidebar-width: 240px;
   --inspector-width: 320px;

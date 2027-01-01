@@ -8,8 +8,8 @@ import { describe, expect, it } from "vitest";
 
 const SRC = join(import.meta.dirname, "..");
 
-/** The classes that draw a text-entry control's edge (each sets a `border` in `var(--border)`, sits in a dialog, or sits in a form that draws it: the browser's address, the line to Wright on Automations). */
-const CHROMED = ["field-control", "composer-input", "cp-input", "charter-ask-field", "memory-textarea", "own-address-input", "auto-ask-input", "find-input", "ask-question", "draw-words", "stop-card-field", "login-input"] as const;
+/** The classes that draw a text-entry control's edge (each sets a `border` in `var(--border)`, sits in a dialog, or sits in a form that draws it: the browser's address, the line to Wright on Automations, the idea and the film's name on Frame's page). */
+const CHROMED = ["field-control", "composer-input", "cp-input", "charter-ask-field", "memory-textarea", "own-address-input", "auto-ask-input", "find-input", "ask-question", "draw-words", "stop-card-field", "login-input", "frame-ask-input", "frame-title-input"] as const;
 
 const NOT_TEXT = new Set(["checkbox", "radio", "hidden", "file", "range", "color"]);
 

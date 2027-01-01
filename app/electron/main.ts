@@ -67,7 +67,7 @@ import type { VoiceApprovalSetup } from "./voice-approval-setup";
 import type { Voice } from "./voice";
 import { createStudioWindow } from "./studio-window";
 import type { StudioWindow } from "./studio-window";
-import { MAC_FRAME, followTheme, windowsFrame } from "./window-frame";
+import { MAC_FRAME, followTheme, macFrame, windowsFrame } from "./window-frame";
 import { SMALLEST, createWindowPlaces } from "./window-place";
 import { createWindowReload } from "./window-reload";
 import { isUninstallStart, runUninstall } from "./uninstall";
@@ -578,14 +578,14 @@ async function main(): Promise<void> {
   });
 
   const createWindow = (): StudioWindow => {
-    const options = { ...windowOptions(join(app.getAppPath(), "dist-electron", "preload.cjs"), WINDOWS ? windowsFrame() : MAC_FRAME), ...places.next() };
+    const options = { ...windowOptions(join(app.getAppPath(), "dist-electron", "preload.cjs"), WINDOWS ? windowsFrame() : macFrame()), ...places.next() };
     // Hidden, the window's timers run unthrottled. Its frames do not on Linux: a never-mapped
     // X11 window renders about one frame a second, so the e2e harness shows it on Linux CI.
     const drawn = (): void => (shows ? created.show() : undefined);
     const words = [...(played ? [PLAYS_WINDOWS] : []), ...(ownTabs === undefined ? [] : [HAS_OWN_TABS]), ...(ownTabs !== undefined && mayKeepSignIns(app.isPackaged, process.platform) ? [HAS_KEPT_TABS] : [])];
     const created = createStudioWindow(words.length === 0 ? options : { ...options, webPreferences: { ...options.webPreferences, additionalArguments: words } }, drawn);
     if (!shows) created.webContents.setBackgroundThrottling(false);
-    if (WINDOWS) followTheme(created);
+    followTheme(created, WINDOWS);
     places.attend(created);
     floating?.attend(created);
     lockDown(created);
