@@ -1436,10 +1436,9 @@ a.loomwright-item-main:focus-visible {
   white-space: nowrap;
 }
 /* A folded lane: its row only. */
-/* A lane that waits on the owner wears the amber strip. */
+/* A lane that waits on the owner wears the amber bar. */
 .lanes-lane[data-state="awaiting_input"] {
-  border-left: 5px solid transparent;
-  background: linear-gradient(to right, var(--attention-edge) 5px, var(--surface) 5px) border-box;
+  background: var(--waits);
 }
 .lanes-lane-collapsed {
   padding-block: var(--space-2);
