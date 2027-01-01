@@ -36,7 +36,7 @@ test("against the fixture kernel, the window shows the sidebar's thirteen entrie
   for (const entry of ["Chat", "Browser", "Team", "Approvals", "Sessions", "Integrations", "Tasks", "Loomwright", "Frame", "Automations", "Memory", "Budget & audit", "Settings"]) {
     await expect(sidebar.getByRole("button", { name: new RegExp(`^${entry}`) })).toBeVisible();
   }
-  // The screen entries in order, each with its shortcut: Browser, the second, has none; Integrations is the sixth, on ⌘5; Loomwright, the eighth, and Budget & audit, the eleventh, have none.
+  // The screen entries in order, each with its shortcut: Browser, the second, has none; Integrations is the sixth, on ⌘5; Loomwright, Frame and Automations, the eighth to the tenth, and Budget & audit, the twelfth, have none.
   await expect(sidebar.getByRole("navigation", { name: "Screens" }).getByRole("button")).toHaveText([
     "Chat⌘1",
     "Browser",
@@ -46,6 +46,7 @@ test("against the fixture kernel, the window shows the sidebar's thirteen entrie
     "Integrations⌘5",
     "Tasks⌘6",
     "Loomwright",
+    "Frame",
     "Automations",
     "Memory⌘9",
     "Budget & audit",
