@@ -18,6 +18,9 @@ import { DB_FILENAME } from "../store/store.js";
 /** `<dataDir>/app/.previous.store/`: the database from before the install, until the start check passes or a rollback uses it. */
 export const PREVIOUS_STORE_DIRNAME = ".previous.store";
 
+/** Beside it, only during a rollback: the same database as one file, on its way back. */
+const RETURNING_STORE_DIRNAME = ".returning.store";
+
 /** `<dataDir>/after-failed-update/`: the database a rollback replaced. The latest one only. */
 export const REPLACED_STORE_DIRNAME = "after-failed-update";
 
@@ -35,6 +38,16 @@ function schemaOf(dir: string): string | undefined {
     return undefined;
   } finally {
     db?.close();
+  }
+}
+
+/** Move what only the log holds into the main file, which then is the whole database. A cut in the middle loses nothing: SQLite goes on from the log. */
+function settle(file: string): void {
+  const db = new Database(file, { fileMustExist: true });
+  try {
+    db.pragma("journal_mode = DELETE");
+  } finally {
+    db.close();
   }
 }
 
@@ -72,25 +85,32 @@ export function keepStore(dataDir: string, appRoot: string): void {
 
 /**
  * Put the kept database back when the kernel that failed changed the schema. Only while no kernel runs. Returns what was
- * done as one line, or `undefined` when the database stays as it is. Throws when a step fails: the database is then whole
- * in one of the two places, and the kept copy stays.
+ * done as one line, or `undefined` when the database stays as it is. Throws when a step fails, and the kept copy stays.
+ *
+ * It can be cut off anywhere and done again. Both databases are made one file each first, so the old one takes the new
+ * one's place in a single rename: the data dir holds the whole new database until then and the whole old one after it.
  */
 export function restoreStore(dataDir: string, appRoot: string): string | undefined {
   const kept = join(appRoot, PREVIOUS_STORE_DIRNAME);
   if (!existsSync(kept)) return undefined;
   const before = schemaOf(kept);
   if (before === undefined) return `the database's copy in ${kept} can't be read, so the database stays as the new kernel left it`;
-  if (before === schemaOf(dataDir)) {
+  const now = schemaOf(dataDir);
+  if (before === now) {
     rmSync(kept, { recursive: true, force: true });
     return undefined;
   }
+  const back = join(appRoot, RETURNING_STORE_DIRNAME);
+  copyStore(kept, back);
+  settle(join(back, DB_FILENAME));
   const replaced = join(dataDir, REPLACED_STORE_DIRNAME);
   copyStore(dataDir, replaced);
   // The new kernel's log must be gone before the old main file is in place: SQLite would read the two as one database.
+  if (now !== undefined) settle(join(dataDir, DB_FILENAME));
+  // One that can't be read has no whole state to keep here. What there was of it is in `replaced`.
   for (const name of SIDE_FILES) rmSync(join(dataDir, name), { force: true });
-  for (const name of [DB_FILENAME, ...SIDE_FILES]) {
-    if (existsSync(join(kept, name))) renameSync(join(kept, name), join(dataDir, name));
-  }
+  renameSync(join(back, DB_FILENAME), join(dataDir, DB_FILENAME));
+  rmSync(back, { recursive: true, force: true });
   rmSync(kept, { recursive: true, force: true });
   return `restored the database from before this install; the one the new kernel had changed is in ${replaced}`;
 }
