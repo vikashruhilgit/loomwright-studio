@@ -13,9 +13,9 @@
   text-transform: uppercase;
   color: var(--ink-tertiary);
 }
-/* A resting field draws its own edge in `border` (at least 3:1 on `surface` in both themes, WCAG 1.4.11), so it
-   reads as a place to type without being focused first. The earlier "sunken fill is the edge" look measured about
-   1.05:1 against `ground` and the owner could not find the fields (2026-12-09). Focus swaps the edge for `accent`. */
+/* A resting field sinks in, and a line in `border` runs along its bottom: at least 3:1 in both themes (WCAG 1.4.11), so
+   it reads as a place to type without being focused first. A tinted fill alone was about 1.05:1 and the owner could
+   not find the fields (2026-12-09). Focus draws the whole edge in `accent`. */
 .field {
   position: relative;
   display: flex;
@@ -23,9 +23,11 @@
   gap: var(--space-2);
   height: var(--control-height);
   padding: 0 10px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--edge);
+  border-bottom-color: var(--border);
   border-radius: var(--radius-sm);
-  background: var(--surface);
+  background: var(--field);
+  box-shadow: var(--shadow-well);
   color: var(--ink);
   transition:
     background-color var(--duration-instant) var(--ease-standard),
@@ -33,11 +35,12 @@
     box-shadow var(--duration-instant) var(--ease-standard);
 }
 .field:hover:not(:focus-within) {
-  border-color: var(--ink-tertiary);
+  border-bottom-color: var(--ink-tertiary);
 }
-/* A disabled field steps back to a hairline on the sunken fill, so it reads as present but not for typing. */
+/* A disabled field is flat and has no line, so it reads as present but not for typing. */
 .field:has(> .field-control:disabled) {
-  border-color: var(--hairline);
+  border-color: var(--edge);
+  box-shadow: none;
   background: var(--surface-sunken);
 }
 /* A multi-line field: the same edge, grown to its text, resizable by its grip. */
@@ -64,9 +67,11 @@
 :not(.field) > .field-control {
   width: 100%;
   padding: var(--space-2) 10px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--edge);
+  border-bottom-color: var(--border);
   border-radius: var(--radius-sm);
-  background: var(--surface);
+  background: var(--field);
+  box-shadow: var(--shadow-well);
 }
 :not(.field) > .field-control:focus {
   border-color: var(--accent);
@@ -121,7 +126,7 @@ select.field-control {
 .field-kbd {
   flex: none;
   padding: 1px var(--space-1);
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-xs);
   background: var(--surface);
   color: var(--ink-tertiary);
@@ -148,14 +153,22 @@ select.field-control {
   gap: var(--space-2);
   min-height: 42px;
   padding: 6px 6px 6px var(--space-3);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--surface);
-  box-shadow: var(--shadow-1);
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-2);
   cursor: text;
   transition:
     border-color var(--duration-instant) var(--ease-standard),
     box-shadow var(--duration-instant) var(--ease-standard);
+}
+/* Inside a thing that floats, its buttons lie flat. */
+.composer .btn[data-variant="secondary"] {
+  background: transparent;
+  box-shadow: none;
+}
+.composer .btn[data-variant="secondary"]:hover {
+  background: var(--surface-sunken);
 }
 .composer[data-open] {
   flex-direction: column;
@@ -203,7 +216,7 @@ select.field-control {
 }
 .composer:focus-within {
   border-color: var(--accent);
-  box-shadow: var(--shadow-1), 0 0 0 2px var(--accent-soft);
+  box-shadow: var(--shadow-2), 0 0 0 2px var(--accent-soft);
 }
 /* Grows with its text to six chat lines, then scrolls. */
 .composer-input {

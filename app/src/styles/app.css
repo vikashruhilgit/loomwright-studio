@@ -41,6 +41,17 @@ input[type="range"],
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
+/* Depth is shadow, not outline. Where the computer asks for more contrast, every raised thing, key and field gets a real
+   edge. (A Windows contrast theme draws the unseen edges itself: it gives `transparent` borders a colour.) */
+@media (prefers-contrast: more) {
+  :root:root:root {
+    --edge: var(--border);
+    --hairline: var(--border);
+  }
+  .nav-item.selected {
+    box-shadow: inset 0 0 0 1px var(--border);
+  }
+}
 
 /* The window's one row is the viewport, never its content: `minmax(0, 1fr)`, not the implicit `auto`
    row, so `.main` (and every screen in it) cannot grow the document past the window. Each screen
@@ -54,6 +65,7 @@ input[type="range"],
   grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr) auto;
   height: 100%;
+  background: var(--ground);
 }
 .window.folded {
   grid-template-columns: 68px minmax(0, 1fr);
@@ -63,8 +75,6 @@ input[type="range"],
   display: flex;
   flex-direction: column;
   padding: 0 var(--space-2) var(--space-2);
-  background: var(--sidebar);
-  border-right: 1px solid var(--hairline);
   position: relative;
   overflow: auto;
 }
@@ -96,9 +106,10 @@ input[type="range"],
   color: var(--ink);
 }
 .nav-item.selected {
-  background: var(--accent-soft);
+  background: var(--key);
   color: var(--accent);
   font-weight: 500;
+  box-shadow: var(--shadow-key);
 }
 .nav-glyph {
   width: 16px;
@@ -107,9 +118,9 @@ input[type="range"],
 }
 .nav-divider {
   flex: none;
-  margin: var(--space-2);
+  margin: var(--space-1) var(--space-2);
   border: 0;
-  border-top: 1px solid var(--hairline);
+  border-top: 1px solid var(--edge);
 }
 .nav-key {
   margin-left: auto;
@@ -206,16 +217,22 @@ input[type="range"],
   transform: translateY(-50%);
 }
 
-/* The bottom bar: one row of icons, vertically centred. Words live on hover. */
+/* The bottom bar floats over the page: one row of icons, vertically centred. Words live on hover. */
 .dock {
   grid-column: 1 / -1;
   display: flex;
   align-items: center;
   gap: var(--space-1);
-  height: var(--row-height);
-  padding: 0 var(--space-2);
-  border-top: 1px solid var(--hairline);
-  background: var(--surface);
+  /* Over what is beside it, so its shadow falls on the page. */
+  position: relative;
+  z-index: 5;
+  height: 36px;
+  margin: 0 10px 10px;
+  padding: 0 10px;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-2);
   min-width: 0;
 }
 .dock-start,
@@ -324,13 +341,10 @@ input[type="range"],
 /* The sidebar's fold and Wright, apart from what the bar says. */
 .dock-start {
   gap: var(--space-1);
-  padding-right: var(--space-1);
-  border-right: 1px solid var(--hairline);
+  margin-right: var(--space-2);
 }
 .dock-group + .dock-group {
-  margin-left: var(--space-1);
-  padding-left: var(--space-1);
-  border-left: 1px solid var(--hairline);
+  margin-left: 10px;
 }
 /* No room for the four budget icons (`DockBudget.tsx`): one button. They stay to be measured, unseen. */
 .dock-budget {
@@ -414,7 +428,6 @@ input[type="range"],
   align-items: center;
   gap: var(--space-2);
   padding: 0 var(--space-5);
-  border-bottom: 1px solid var(--hairline);
   -webkit-app-region: drag;
 }
 /* The one Back control (D191), first in the bar on every screen; its name gives way before the title does. */

@@ -203,10 +203,11 @@ describe("ChatBubble sides and edges", () => {
     expect(screen.queryByTestId("avatar-you")).toBeNull();
   });
 
-  it("styles left on surface with a hairline edge and right on accent-soft with no edge", () => {
+  it("styles left raised on surface and right on accent-soft with no edge", () => {
     const left = ruleBody(css, ".chat-bubble--left .chat-bubble__bubble");
     expect(left).toMatch(/background:\s*var\(--surface\)/);
-    expect(left).toMatch(/border:\s*1px solid var\(--hairline\)/);
+    expect(left).toMatch(/border:\s*1px solid var\(--edge\)/);
+    expect(left).toMatch(/box-shadow:\s*var\(--shadow-1\)/);
     const right = ruleBody(css, ".chat-bubble--right .chat-bubble__bubble");
     expect(right).toMatch(/background:\s*var\(--accent-soft\)/);
     expect(right).toMatch(/border-color:\s*transparent/);

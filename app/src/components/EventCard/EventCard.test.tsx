@@ -155,7 +155,7 @@ describe("inline approval", () => {
     expect(within(card).getByText("A review that requests changes: 1 blocking, 2 nits.")).toBeTruthy();
     expect(within(card).getByText("Playbook approval level: ask before posting each review.")).toBeTruthy();
     expect(within(card).getAllByRole("button").map((b) => b.textContent)).toEqual(["Allow onceA", "Always⇧A", "DenyD", "Full payload"]);
-    expect(ruleBody(css, ".eventcard-approval")).toMatch(/border:\s*1px solid var\(--attention\)/);
+    expect(ruleBody(css, ".eventcard-approval")).toMatch(/linear-gradient\(to right, var\(--attention-edge\) 5px, var\(--surface\) 5px\) border-box/);
     expect(ruleBody(css, ".eventcard-approval-header")).toMatch(/background:\s*var\(--attention-soft\)/);
   });
 

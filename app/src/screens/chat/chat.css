@@ -397,7 +397,8 @@
   color: var(--ink);
 }
 .chat-crew-row.selected {
-  background: var(--accent-soft);
+  background: var(--key);
+  box-shadow: var(--shadow-key);
   color: var(--accent);
 }
 /* An off member: its avatar is dimmed like Avatar.css's settled (parked) creature, and it says "off"

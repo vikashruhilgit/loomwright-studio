@@ -40,24 +40,36 @@ describe("text-entry controls are visibly controls", () => {
     expect(bare).toEqual([]);
   });
 
-  it("a resting field draws its edge in the border token, not a transparent one", () => {
+  // Since the look with depth (2027-01-01) a field is sunken, with its 3:1 line along the bottom instead of all around.
+  it("a resting field keeps a line in the border token along its bottom, not a transparent one", () => {
     const css = readFileSync(join(SRC, "components/Input/Input.css"), "utf8");
     const rest = /\n\.field \{([^}]*)\}/.exec(css)?.[1] ?? "";
-    expect(rest).toMatch(/border:\s*1px solid var\(--border\)/);
-    expect(css).toMatch(/:not\(\.field\) > \.field-control \{[^}]*border:\s*1px solid var\(--border\)/);
-    // Hover darkens the edge (never while focused); a disabled field steps back to a hairline on the sunken fill.
-    expect(/\n\.field:hover:not\(:focus-within\) \{([^}]*)\}/.exec(css)?.[1] ?? "").toMatch(/border-color:\s*var\(--ink-tertiary\)/);
+    expect(rest).toMatch(/border-bottom-color:\s*var\(--border\)/);
+    expect(rest).toMatch(/box-shadow:\s*var\(--shadow-well\)/);
+    expect(css).toMatch(/:not\(\.field\) > \.field-control \{[^}]*border-bottom-color:\s*var\(--border\)/);
+    // Hover darkens the line (never while focused); a disabled field has none, on the sunken fill.
+    expect(/\n\.field:hover:not\(:focus-within\) \{([^}]*)\}/.exec(css)?.[1] ?? "").toMatch(/border-bottom-color:\s*var\(--ink-tertiary\)/);
     const disabled = /\n\.field:has\(> \.field-control:disabled\) \{([^}]*)\}/.exec(css)?.[1] ?? "";
-    expect(disabled).toMatch(/border-color:\s*var\(--hairline\)/);
+    expect(disabled).toMatch(/border-color:\s*var\(--edge\)/);
     expect(disabled).toMatch(/background:\s*var\(--surface-sunken\)/);
     // The disabled rule comes after hover, so at equal specificity a disabled field never darkens on hover.
     expect(css.indexOf(".field:has(> .field-control:disabled)")).toBeGreaterThan(css.indexOf(".field:hover:not(:focus-within)"));
     const composer = /\n\.composer \{([^}]*)\}/.exec(css)?.[1] ?? "";
-    expect(composer).toMatch(/border:\s*1px solid var\(--border\)/);
+    // The message box is the one place to type that floats: it is over the page, at the same spot, with its words in it.
+    expect(composer).toMatch(/background:\s*var\(--surface-raised\)/);
+    expect(composer).toMatch(/box-shadow:\s*var\(--shadow-2\)/);
     const memory = readFileSync(join(SRC, "screens/memory/memory.css"), "utf8");
     const browser = readFileSync(join(SRC, "screens/browser/browser.css"), "utf8");
     expect(/\n\.ask-question \{([^}]*)\}/.exec(browser)?.[1] ?? "").toMatch(/border:\s*1px solid var\(--border\)/);
     expect(/\n\.login-input \{([^}]*)\}/.exec(browser)?.[1] ?? "").toMatch(/border:\s*1px solid var\(--border\)/);
     expect(/\n\.memory-field \{([^}]*)\}/.exec(memory)?.[1] ?? "").toMatch(/border:\s*1px solid var\(--border\)/);
+  });
+});
+
+describe("depth instead of outlines", () => {
+  const app = readFileSync(join(SRC, "styles/app.css"), "utf8");
+
+  it("the unseen edges are real lines where the computer asks for more contrast", () => {
+    expect(app).toMatch(/@media \(prefers-contrast: more\) \{\s*:root:root:root \{[^}]*--edge: var\(--border\);[^}]*--hairline: var\(--border\);/);
   });
 });

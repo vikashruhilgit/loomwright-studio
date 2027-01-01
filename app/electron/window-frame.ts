@@ -1,5 +1,5 @@
 // The window's frame, which each computer draws its own way. The Mac's is the approved one: a 52px title bar with inset
-// traffic lights over a see-through sidebar. On Windows its own minimise, maximise and close buttons sit over Studio's
+// traffic lights; the page and the sidebar cover it whole, in `--ground`. On Windows its own minimise, maximise and close buttons sit over Studio's
 // title bar (`titleBarOverlay`), and nothing is see-through: the window's ground is Studio's own, or Windows' own colours
 // while the owner uses a contrast theme.
 import { nativeTheme, systemPreferences } from "electron";
@@ -10,8 +10,8 @@ export const TITLE_BAR_HEIGHT = 52;
 
 /** `--ground` and `--ink` of each theme in `src/styles/tokens.css`; `window-frame.test.ts` pins them to it. */
 export const FRAME_COLOURS = Object.freeze({
-  light: { ground: "#f5f5f8", ink: "#1a1a22" },
-  dark: { ground: "#16161c", ink: "#ececf2" },
+  light: { ground: "#f0f0f6", ink: "#1a1a22" },
+  dark: { ground: "#131318", ink: "#ececf2" },
 });
 
 export const MAC_FRAME: BrowserWindowConstructorOptions = Object.freeze({

@@ -38,9 +38,9 @@ describe("the window's frame", () => {
   });
 
   it("has Windows' buttons over a solid ground, in the theme that is on", () => {
-    expect(windowsFrame()).toEqual({ titleBarStyle: "hidden", titleBarOverlay: { color: "#00000000", symbolColor: "#1a1a22", height: 52 }, backgroundColor: "#f5f5f8", autoHideMenuBar: true });
+    expect(windowsFrame()).toEqual({ titleBarStyle: "hidden", titleBarOverlay: { color: "#00000000", symbolColor: "#1a1a22", height: 52 }, backgroundColor: "#f0f0f6", autoHideMenuBar: true });
     theme.dark = true;
-    expect(windowsFrame()).toMatchObject({ titleBarOverlay: { symbolColor: "#ececf2" }, backgroundColor: "#16161c" });
+    expect(windowsFrame()).toMatchObject({ titleBarOverlay: { symbolColor: "#ececf2" }, backgroundColor: "#131318" });
     theme.contrast = true;
     expect(windowsFrame()).toMatchObject({ titleBarOverlay: { symbolColor: "#ffff00" }, backgroundColor: "#000000" });
   });
@@ -61,7 +61,7 @@ describe("the window's frame", () => {
     followTheme(window as unknown as BrowserWindow);
     theme.dark = true;
     theme.on.emit("updated");
-    expect(window.setBackgroundColor).toHaveBeenLastCalledWith("#16161c");
+    expect(window.setBackgroundColor).toHaveBeenLastCalledWith("#131318");
     expect(window.setTitleBarOverlay).toHaveBeenLastCalledWith({ color: "#00000000", symbolColor: "#ececf2", height: 52 });
     theme.contrast = true;
     theme.colours.emit("color-changed");

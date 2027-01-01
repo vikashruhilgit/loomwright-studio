@@ -1443,7 +1443,7 @@ const WORKING_RUN = {
   },
 } as const;
 
-/** The WCAG contrast of each matched element's resting edge (its top border) against what it sits on. */
+/** The WCAG contrast of each matched element's resting edge (its bottom border: the line every place to type has) against what it sits on. */
 async function edgeRows(page: Page, selector: string): Promise<{ readonly what: string; readonly ratio: number }[]> {
   return page.evaluate((selector) => {
     const parse = (css: string): number[] => {
@@ -1463,7 +1463,7 @@ async function edgeRows(page: Page, selector: string): Promise<{ readonly what: 
       return [255, 255, 255, 1];
     };
     return [...document.querySelectorAll(selector)].map((el) => {
-      const edge = parse(getComputedStyle(el).borderTopColor);
+      const edge = parse(getComputedStyle(el).borderBottomColor);
       const under = ground(el.parentElement);
       const a = edge[3] ?? 1;
       const seen = [0, 1, 2].map((i) => (edge[i] ?? 0) * a + (under[i] ?? 0) * (1 - a));
