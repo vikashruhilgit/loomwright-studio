@@ -1,6 +1,6 @@
 # Frame in Studio: the plan
 
-**The owner chose start screen 1 on 2027-01-01 (D338), and the first pull request builds it. The Library and naming a project were drawn the same day. The owner approved them ("I'm good with the design"), and the second pull request builds them (D339). Choosing a shape and a quality was drawn after that. The owner turned the first drawing down, and the second waits for their yes.** The page is [`frame.html`](../../mockups/frame.html). Its projects are made up. Six of its pictures (the balloon, the boat, the street, Mira twice and Tomas) were made with Grok on 2027-01-01, with the owner's yes, through Frame's sending command. The others were drawn on a Mac by a small 3D program and are still to be replaced. Most of the pictures of the drawings below were taken before that.
+**The owner chose start screen 1 on 2027-01-01 (D338), and the first pull request builds it. The Library and naming a project were drawn the same day. The owner approved them ("I'm good with the design"), and the second pull request builds them (D339). The third shows the pictures, and one thing with its versions and Approve (D340). Choosing a shape and a quality was drawn after that. The owner turned the first drawing down, and said "good for now" about the second on 2027-01-01: it is approved and not built yet.** The page is [`frame.html`](../../mockups/frame.html). Its projects are made up. Six of its pictures (the balloon, the boat, the street, Mira twice and Tomas) were made with Grok on 2027-01-01, with the owner's yes, through Frame's sending command. The others were drawn on a Mac by a small 3D program and are still to be replaced. Most of the pictures of the drawings below were taken before that.
 
 ## What the owner asked for
 
@@ -30,7 +30,8 @@ The owner, by voice: a library to see everything and arrange it in folders, and 
 
 As built: [the Library](built-library.webp), [in the dark](built-library-dark.webp), [naming a film](built-name.webp). What is different from the drawing:
 
-- Each thing shows its kind, not its picture, and nothing opens. Studio can't show a file from `~/Frame` yet.
+- A thing without a picture shows its kind. A film or a series shows its newest picture, and opens to the things in it.
+- A film that Frame made has no page yet, so it doesn't open: its steps are approved in another way.
 - Each thing has its own list of the folders, so nobody has to drag.
 - What was made is listed once Frame 0.5.0 is installed. Until then the Library shows the folders and the named films and series, and says why.
 - Copying something from one film to another isn't built, so the page doesn't mention it.
@@ -43,7 +44,7 @@ Tried on 2027-01-01 with Frame's own code: two films with the same name, each wi
 
 ## Shape and quality
 
-The owner, by voice: a choice of quality and of shape for a still, a moving picture, a reel, a film and a series, showing only what the chosen AI really offers. The first drawing was a box with rows of buttons, and the owner turned it down as plain and dated. In the second there is no box: the frames hang in the shape and number chosen, the idea is a sentence whose parts can be changed, and the choices are one row below. Drawn, not built: [before a still](before-a-still.webp), [before a clip](before-a-clip.webp), [naming a film](name-shape-quality.webp).
+The owner, by voice: a choice of quality and of shape for a still, a moving picture, a reel, a film and a series, showing only what the chosen AI really offers. The first drawing was a box with rows of buttons, and the owner turned it down as plain and dated. In the second there is no box, and the owner said "good for now": approved on 2027-01-01, and not built yet. The frames hang in the shape and number chosen, the idea is a sentence whose parts can be changed, and the choices are one row below. Drawn, not built: [before a still](before-a-still.webp), [before a clip](before-a-clip.webp), [naming a film](name-shape-quality.webp).
 
 - **Only what the AI offers is shown.** Studio asks Frame (`frame makers --json`), which lists it for each job under `can`. A size or shape the AI can't make, such as full HD, is never shown or mentioned.
 
@@ -58,6 +59,7 @@ The owner, by voice: a choice of quality and of shape for a still, a moving pict
 | A new picture | 1:1, 16:9, 9:16, 3:2, 2:3 | No setting. Our six came out as 1248x832, 720x1280 and 1280x720 |
 | A clip | The same, and 4:3 and 3:4 | 480p or 720p. 720p unless told otherwise, and nothing above it |
 
+- **Naming a film or a series gets this look too** when it is built. Until then it is [the dialog](built-name.webp).
 - **A shape is a small outline with its numbers,** and a screen reader hears its name too: Square 1:1, Wide 16:9, Upright 9:16. A reel starts on upright, a film or a series on wide.
 - **A film, a series or a reel keeps one shape for all its shots,** because mixed shapes don't join. It is chosen with the name.
 - **A film or a series sets its quality once, and one shot can differ.** Frame keeps the film's (`frame film quality NAME 720p`, read back as `film.quality` in `frame show`), and one clip can override it.
@@ -74,6 +76,19 @@ The owner, by voice: a choice of quality and of shape for a still, a moving pict
 | [Reel](reel-light.webp) and [film](film-dark.webp) | Shots, words and sound on one timeline. A reel can show what Instagram's own buttons cover |
 | [Series](series-light.webp) | Episodes, and the people and places that stay the same in all of them |
 | [Which AI](ai-light.webp) | Grok is one of several. Any other AI works by hand: Studio gives the words and pictures, and takes the result back |
+
+## One thing, as built
+
+[One thing](built-thing.webp), [what a fresh viewer saw, in the dark](built-thing-seen-dark.webp), [a narrow window](built-thing-narrow.webp), [faults left](built-thing-faults.webp), [approved outside Studio](built-thing-outside-dark.webp). It follows the "Choose" drawing. What is different:
+
+- There is no button for Mark, Compare, Move, Shape or More: they aren't built.
+- A clip's first picture can be approved. Its clips can't be played or approved yet, and the page says so.
+- A finished GIF plays. It stands still when the computer is set to reduce motion.
+- After Approve, Frame still has to make the finished file (`frame finish`). Studio doesn't start that yet.
+
+The things in these pictures were made in a scratch folder with Frame 0.5.0's own commands, and the page shows what Frame answered. The viewer's answers were typed in. The mugs, the cat and the street of the series were drawn by the 3D program, so "Made with Grok" isn't true of them.
+
+Tried the same day with Frame's own code, 0.5.0 and 0.6.0: an approval went through with its fault named, and was refused without it. It was refused too when the file had been swapped for another picture.
 
 ## How it would work
 
@@ -95,13 +110,13 @@ The owner, by voice: a choice of quality and of shape for a still, a moving pict
 
 - **Follows:** D9, D31, D32, D191, D199, D225, D243, D336.
 - **Extends:** D62, to installing Frame.
-- **Recorded as** D338 and D339. The `media-src` rule gets its own decision with the third pull request.
+- **Recorded as** D338, D339 and D340. The `media-src` rule gets its own decision with the fourth pull request.
 
 ## Pull requests
 
 1. The menu entry, the chosen start screen, and Install Frame.
 2. The Library, folders, and naming a film or series (D339).
-3. One project: its pictures, versions, the viewer's answers, and Approve. The Library's pictures come with it.
+3. One thing: its pictures, versions, the viewer's answers, and Approve. The Library's pictures come with it (D340).
 4. Clips, GIFs and films play.
 5. Make pictures, and choose the AI, the shape and the quality.
 6. Mark a spot, and before and after.
@@ -113,7 +128,8 @@ The owner, by voice: a choice of quality and of shape for a still, a moving pict
 
 | For | Needed in Frame | On 2027-01-01 |
 |---|---|---|
-| 2 and 3 | `status` and `show` in JSON, and an approval that takes the file's fingerprint | `status` is written (0.5.0), not merged. The Library uses it. The others are being written |
+| 2 and 3 | `status` and `show` in JSON, and an approval that takes the file's fingerprint | All three are written (0.5.0), not merged. Studio uses them |
+| 4 | In `status`: the picture's fingerprint, and the finished file | Missing. The Library shows the approved still of a finished GIF, and can't check that its small pictures are the ones Frame listed |
 | 5 | The safe sending command, with Grok as one of several | Written, not merged. Tried with Grok: six pictures of six, 21 to 32 seconds each, nothing private sent, the words passed on unchanged. Changes and clips not tried |
 | 6 | Asking an AI to change only the marked spot | A change made elsewhere can be checked and kept. Asking for it isn't there |
 | 8 | A reel: several short upright clips with words and sound, without a film's ten steps | Missing. Frame has single clips and whole films |

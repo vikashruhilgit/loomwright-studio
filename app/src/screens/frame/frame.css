@@ -316,69 +316,316 @@
 }
 .frame-library .frame-note {
   margin-bottom: var(--space-3);
-  
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-md);
   background: var(--surface-sunken);
 }
 .frame-library > section ul {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
-  gap: var(--space-4) var(--space-3);
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: var(--space-3);
   margin: 0;
   padding: 0;
   list-style: none;
 }
+.frame-library[data-alone] > section {
+  grid-column: 1 / -1;
+}
 .frame-tile {
   min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
 }
 .frame-tile[draggable="true"] {
   cursor: grab;
 }
+/* The picture fills the tile, and the name lies over its foot. Without one the kind stands in its place. */
 .frame-tile-art {
   position: relative;
-  display: grid;
-  place-items: center;
-  height: 112px;
+  display: block;
+  box-sizing: border-box;
+  width: calc(100% - 6px);
+  height: 164px;
   margin: 6px 6px var(--space-1) 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--surface-raised);
-  color: var(--ink-secondary);
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: var(--surface-sunken);
+  color: var(--ink);
+  font: inherit;
+  text-align: start;
+}
+.frame-tile-art > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+}
+.frame-tile-art:has(> img)::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 60%;
+  border-radius: inherit;
+  background: linear-gradient(transparent, color-mix(in srgb, black 78%, transparent));
+}
+button.frame-tile-art:hover {
+  box-shadow: 0 0 0 2px var(--accent);
 }
 .frame-tile[data-project] .frame-tile-art {
   box-shadow:
     4px -4px 0 -1px var(--surface-sunken),
     4px -4px 0 0 var(--border);
 }
-.frame-library .frame-tile-art svg {
+.frame-tile-art > i {
+  position: absolute;
+  inset: 0 0 48px;
+  display: grid;
+  place-items: center;
+  color: var(--ink-secondary);
+}
+.frame-library .frame-tile-art > i svg {
   width: 30px;
   height: 30px;
 }
-.frame-tile-art em {
+.frame-tile-art:has(> img) > i {
+  inset: 8px auto auto 8px;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, black 60%, transparent);
+  color: white;
+}
+.frame-library .frame-tile-art:has(> img) > i svg {
+  width: 16px;
+  height: 16px;
+}
+.frame-tile-art > span:not(.frame-spot) {
   position: absolute;
-  top: var(--space-2);
-  right: var(--space-2);
+  z-index: 1;
+  inset: auto 12px 10px;
+  display: flex;
+  flex-direction: column;
+}
+.frame-spot {
+  position: absolute;
+  inset: 0;
+}
+.frame-tile-art strong {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.frame-tile-art small {
+  color: var(--ink-secondary);
+  font: 12px/16px var(--font-sans);
+}
+.frame-tile-art:has(> img) strong,
+.frame-tile-art:has(> img) small {
+  color: white;
+}
+.frame-tile-art em {
+  align-self: flex-start;
+  margin-bottom: var(--space-1);
   padding: 1px var(--space-2);
   border-radius: 99px;
   background: var(--attention-soft);
   color: var(--attention);
   font: 600 12px/18px var(--font-sans);
 }
-.frame-tile strong {
-  overflow: hidden;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .frame-tile-do {
   display: flex;
   align-items: center;
   gap: var(--space-1);
   min-height: 28px;
+}
+
+/* One thing (D340): a version as large as the room allows, the others under it. */
+.frame-thing {
+  box-sizing: border-box;
+  height: 100%;
+  min-height: 420px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-5) var(--space-4) var(--space-4);
+}
+.frame-thing p,
+.frame-thing h2,
+.frame-thing h3 {
+  margin: 0;
+}
+.frame-thing > header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 32px;
+}
+.frame-thing > header h2 {
+  min-width: 0;
+  overflow: hidden;
+  font: 600 15px/20px var(--font-sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.frame-thing > header small {
+  flex: none;
+  color: var(--ink-secondary);
+  font: inherit;
+}
+.frame-thing > header > span {
+  flex: 1;
+}
+.frame-thing > header button,
+.frame-thing > header strong {
+  flex: none;
+}
+.frame-thing > header strong {
+  color: var(--ok);
+  font-weight: 600;
+}
+.frame-thing > header strong[data-here="false"] {
+  color: var(--attention);
+}
+.frame-thing-note {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--attention-soft);
+  color: var(--attention);
+}
+.frame-stage {
+  position: relative;
+  flex: 1;
+  min-height: 180px;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+}
+.frame-stage > img {
+  max-width: 100%;
+  max-height: 100%;
+  min-height: 0;
+  border-radius: 10px;
+  box-shadow: var(--shadow-2);
+}
+.frame-stage > p {
+  grid-area: 1 / 1;
+}
+.frame-seen {
+  position: absolute;
+  top: var(--space-3);
+  right: 0;
+  box-sizing: border-box;
+  width: 270px;
+  max-width: 100%;
+  max-height: calc(100% - 2 * var(--space-3));
+  overflow: auto;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-3);
+}
+.frame-seen h3 {
+  font: 600 13px/18px var(--font-sans);
+}
+.frame-seen ul {
+  margin: var(--space-1) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.frame-seen li {
+  position: relative;
+  padding: 4px 0 4px 22px;
+  overflow-wrap: anywhere;
+}
+.frame-seen li::before {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 8px;
+  width: 9px;
+  height: 5px;
+  border: solid var(--ok);
+  border-width: 0 0 2px 2px;
+  transform: rotate(-45deg);
+}
+.frame-seen li:not([data-answer="yes"]) {
+  color: var(--danger);
+  font-weight: 500;
+}
+.frame-seen li:not([data-answer="yes"])::before {
+  top: 12px;
+  width: 10px;
+  height: 2px;
+  border: 0;
+  background: var(--danger);
+  transform: none;
+}
+.frame-seen .frame-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.frame-thing > footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+}
+.frame-thing > footer > p {
+  min-width: 0;
+}
+.frame-strip {
+  flex: 1 1 260px;
+  min-width: 0;
+  display: flex;
+  gap: var(--space-2);
+  overflow-x: auto;
+  padding: var(--space-1);
+}
+.frame-strip button {
+  position: relative;
+  flex: none;
+  width: 112px;
+  height: 75px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+}
+.frame-strip img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.frame-strip button > span:not(.frame-spot) {
+  position: absolute;
+  left: 5px;
+  bottom: 5px;
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: color-mix(in srgb, black 72%, transparent);
+  color: white;
+  font: 600 11px/16px var(--font-sans);
+}
+.frame-strip button[aria-pressed="true"] {
+  box-shadow:
+    0 0 0 2px var(--ground),
+    0 0 0 4px var(--accent);
+}
+.frame-strip button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.frame-faults {
+  margin: var(--space-2) 0 0;
+  padding-left: var(--space-5);
+  max-height: 40vh;
+  overflow: auto;
 }
 @media (max-width: 860px) {
   .frame-library {

@@ -15,9 +15,11 @@ import { replyFailed } from "../schedules/model";
 import { navigate } from "../chat/model";
 import { KINDS } from "./examples";
 import type { Kind, KindId } from "./examples";
-import { Library } from "./Library";
+import { FIRST_VIEW, Library } from "./Library";
 import { NameProject } from "./NameProject";
-import { LIBRARY_HASH, useHash } from "./useHash";
+import { Project } from "./Project";
+import { Thing } from "./Thing";
+import { LIBRARY_HASH, openIn, useHash } from "./useHash";
 import "./frame.css";
 
 const READ = { action: "Look for Frame", request: "GET /frame", undone: "Studio can't tell if Frame is here", check: "Studio looks again by itself." };
@@ -112,8 +114,13 @@ function Example({ kind }: { readonly kind: Kind }) {
 
 export function FrameScreen({ pollMs = POLL_MS }: { readonly pollMs?: number }) {
   const api = getBridge() as StudioBridge | undefined;
-  const library = useHash().startsWith(LIBRARY_HASH);
-  return library && api !== undefined ? <Library api={api} pollMs={pollMs} /> : <Start api={api} pollMs={pollMs} />;
+  const hash = useHash();
+  const [view, setView] = useState(FIRST_VIEW);
+  if (api === undefined || !hash.startsWith(LIBRARY_HASH)) return <Start api={api} pollMs={pollMs} />;
+  const { project, thing } = openIn(hash);
+  if (thing !== undefined) return <Thing key={thing} api={api} pollMs={pollMs} item={thing} />;
+  if (project !== undefined) return <Project key={project} api={api} pollMs={pollMs} id={project} />;
+  return <Library api={api} pollMs={pollMs} view={view} setView={setView} />;
 }
 
 function Start({ api, pollMs }: { readonly api: StudioBridge | undefined; readonly pollMs: number }) {

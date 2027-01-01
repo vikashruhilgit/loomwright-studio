@@ -34,7 +34,7 @@ export type RouteOrigin =
   | "phase-1"
   | "d267"
   | "d326"
-  | "d286" | "d287" | "d292" | "d294" | "d304" | "d313" | "d317" | "d319" | "d320" | "d327" | "d334" | "d338" | "d339"
+  | "d286" | "d287" | "d292" | "d294" | "d304" | "d313" | "d317" | "d319" | "d320" | "d327" | "d334" | "d338" | "d339" | "d340"
   | "brain"
   | "notifications"
   | "approvals"
@@ -264,6 +264,10 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "PUT", path: "/frame/library/place", origin: "d339" },
   { method: "POST", path: "/frame/projects", origin: "d339" },
   { method: "PUT", path: "/frame/projects/:id", origin: "d339" },
+  { method: "GET", path: "/frame/projects/:id", origin: "d340" },
+  { method: "GET", path: "/frame/thing", origin: "d340" },
+  { method: "GET", path: "/frame/picture/:key", origin: "d340" },
+  { method: "POST", path: "/frame/approve", origin: "d340" },
   { method: "GET", path: "/triggers/:id/fires", origin: "p7-item-05" },
   { method: "GET", path: "/memory", origin: "p7-item-06" },
   { method: "GET", path: "/memory/file", origin: "p7-item-06" },
@@ -1231,15 +1235,17 @@ export interface FrameFolder {
 export type FrameItemKind = "still" | "moving" | "film" | "series" | "unknown";
 
 export interface FrameItem {
-  /** `project:<id>`, or the kernel's own id for a thing outside any film or series. */
+  /** `project:<id>`, or the kernel's own id for a thing Frame made. */
   readonly id: string;
   readonly kind: FrameItemKind;
   readonly name: string;
   /** The Library folder it is in. */
   readonly folder: number | null;
   readonly at: IsoTime | null;
-  /** Who acts next: the AI (`working`), the owner (`waiting`) or nobody. Null for a film or series. */
-  readonly who: "working" | "waiting" | "done" | "broken" | null;
+  /** Who acts next: the AI (`working`; `approved` when only the finished file is left to make), the owner (`waiting`) or nobody. Null for a film or series. */
+  readonly who: "working" | "approved" | "waiting" | "done" | "broken" | null;
+  /** The key of its picture, for `GET /frame/picture/:key`. A film or series shows its newest. Null: there is none to show. */
+  readonly picture: string | null;
   /** What was made in a film or series. Null: Frame couldn't be asked. */
   readonly inside: { readonly made: number; readonly waiting: number } | null;
   /** Its folder on disk isn't there any more. */
@@ -1270,6 +1276,66 @@ export interface FrameProjectBody {
 
 export interface FrameProject extends FrameProjectBody {
   readonly id: number;
+}
+
+// ---- What Frame made, and the owner's Approve (D340): GET /frame/projects/:id, /frame/thing, /frame/picture/:key, POST /frame/approve ----
+
+/** One film or series with what is in it. */
+export interface FrameInsideResponse extends FrameProject {
+  readonly gone: boolean;
+  readonly items: readonly FrameItem[];
+  readonly made: FrameLibraryResponse["made"];
+}
+
+export interface FrameThingQuery {
+  readonly item: string;
+}
+
+export interface FrameVersion {
+  readonly id: string;
+  /** It is a clip: there is no picture to show. */
+  readonly moves: boolean;
+  readonly picture: string | null;
+  /** The file's fingerprint: an approval names it. */
+  readonly sha: string;
+  readonly maker: string | null;
+  /** Why it was turned down. Null: it wasn't. */
+  readonly rejected: string | null;
+  /** What a fresh viewer answered for each line of the list. Null: nobody has looked. */
+  readonly seen: readonly { readonly text: string; readonly unwanted: boolean; readonly answer: "yes" | "no" | "unsure"; readonly saw: string }[] | null;
+  /** Everything wrong with it, in words. An approval names them all. */
+  readonly faults: readonly string[];
+  /** Why it can't be approved. Null: it can. */
+  readonly blocked: "rejected" | "changed" | "viewer" | "list" | "closed" | "clip" | null;
+}
+
+export interface FrameThing {
+  readonly item: string;
+  readonly name: string;
+  readonly kind: "still" | "moving";
+  readonly project: { readonly id: number; readonly name: string } | null;
+  readonly words: string;
+  readonly versions: readonly FrameVersion[];
+  /** Frame's own pick. */
+  readonly best: string | null;
+  /** The approved picture. `here`: it was approved with the button in Studio. `current`: its file is still that one. */
+  readonly approved: { readonly version: string; readonly here: boolean; readonly current: boolean } | null;
+  /** The key of the finished GIF. */
+  readonly finished: string | null;
+}
+
+/** One picture, as base64. */
+export interface FramePicture {
+  readonly type: "image/png" | "image/jpeg" | "image/webp" | "image/gif";
+  readonly data: string;
+}
+
+/** The owner's yes to one picture: the very file that was on show, and every fault they were shown. */
+export interface FrameApproveBody {
+  readonly item: string;
+  readonly version: string;
+  readonly sha: string;
+  readonly accept: readonly string[];
 }
 
 // ---- Automations (D326): GET /automations/starts, POST /automations/drafts, GET /automations/history[/:id] ------
@@ -3338,6 +3404,10 @@ export interface ContractRouteMap {
   "PUT /frame/library/place": Route<NoQuery, FramePlaceBody, FramePlaceBody>;
   "POST /frame/projects": Route<NoQuery, FrameProjectBody, FrameProject>;
   "PUT /frame/projects/:id": Route<NoQuery, FrameNameBody, FrameProject>;
+  "GET /frame/projects/:id": Route<NoQuery, undefined, FrameInsideResponse>;
+  "GET /frame/thing": Route<FrameThingQuery, undefined, FrameThing>;
+  "GET /frame/picture/:key": Route<NoQuery, undefined, FramePicture>;
+  "POST /frame/approve": Route<NoQuery, FrameApproveBody, FrameThing>;
   "GET /playbooks/:id/runs": Route<PlaybookRunsQuery, undefined, PlaybookRunsResponse>;
   "GET /playbooks/:id/versions": Route<NoQuery, undefined, PlaybookVersionsResponse>;
   "GET /schedule": Route<ScheduleQuery, undefined, ScheduleResponse>;

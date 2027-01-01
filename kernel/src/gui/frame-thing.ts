@@ -1,0 +1,198 @@
+// One thing Frame made: its versions, what a fresh viewer saw, and the owner's Approve (D340).
+//
+//   GET  /frame/thing?item=…     its versions, from Frame's own `show --json`
+//   GET  /frame/picture/:key     one picture Frame listed, as data (`./frame-pictures.ts`)
+//   POST /frame/approve          {item, version, sha, accept}   the owner's press, and nobody else's
+//
+// Approving is only for the owner's own app: a session and the command line are refused, Wright has no tool for it, and it
+// is no card, so it can't be said by voice (D243). The press names the version and the fingerprint of the picture that was
+// on show. Studio reads that picture again first, and Frame compares the fingerprint once more (`--sha`), so a file that
+// changed in between isn't approved. Faults that are left are named in the press itself (`accept`): if they are others by
+// now, the owner is asked again.
+//
+// Each approval is also an event of Studio's own. Another program can write "approved" into Frame's files, and the page
+// says so when there is no event for it.
+import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
+import { NO_REF, appendEvent } from "../loop/internal.js";
+import type { Store } from "../store/store.js";
+import { SHARED_DIR, answerOf, isObject } from "./frame-ask.js";
+import type { FrameDesk } from "./frame-ask.js";
+import { readPicture } from "./frame-pictures.js";
+import type { PictureShelf } from "./frame-pictures.js";
+
+/** What Frame keeps as the owner's words. Constants: the press is the yes. */
+const YES = "Yes, I approve this picture. Pressed in Studio.";
+const YES_WITH_FAULTS = "Yes, I approve this picture with the faults I was shown. Pressed in Studio.";
+/** As Frame allows a name, so it can never be read as an option. */
+export const THING_NAME = /^[a-z0-9][a-z0-9-]{0,199}$/;
+const SHA = /^[0-9a-f]{64}$/;
+const TYPES = ["photo", "gif", "clip"] as const;
+type ThingType = (typeof TYPES)[number];
+
+/** Why a version can't be approved here, or null when it can. */
+export type FrameBlocked = "rejected" | "changed" | "viewer" | "list" | "closed" | "clip";
+
+export interface FrameVersion {
+  readonly id: string;
+  readonly moves: boolean;
+  readonly picture: string | null;
+  readonly sha: string;
+  /** Which AI made it, as Frame keeps it. */
+  readonly maker: string | null;
+  readonly rejected: string | null;
+  /** What a fresh viewer answered, line by line. Null: nobody has looked. */
+  readonly seen: readonly { readonly text: string; readonly unwanted: boolean; readonly answer: "yes" | "no" | "unsure"; readonly saw: string }[] | null;
+  /** Everything wrong with it, in words: what the viewer missed or found odd, and what Frame measured. */
+  readonly faults: readonly string[];
+  readonly blocked: FrameBlocked | null;
+}
+
+export interface FrameThingView {
+  readonly item: string;
+  readonly name: string;
+  readonly kind: "still" | "moving";
+  /** The film or series it is in. */
+  readonly project: { readonly id: number; readonly name: string } | null;
+  readonly words: string;
+  readonly versions: readonly FrameVersion[];
+  readonly best: string | null;
+  /** The approved picture. `here`: it was approved by a press in Studio. */
+  readonly approved: { readonly version: string; readonly here: boolean; readonly current: boolean } | null;
+  /** The finished GIF. */
+  readonly finished: string | null;
+}
+
+interface Place {
+  readonly dir: string;
+  readonly type: ThingType;
+  readonly name: string;
+  readonly project: FrameThingView["project"];
+}
+
+const refused = (status: number, error: string, message: string): ContributedRouteResponse => ({ status, body: { error, message } });
+const NO_ITEM = refused(404, "item_not_found", "that isn't there any more");
+const text = (v: unknown, max = 2000): string => (typeof v === "string" ? v.slice(0, max) : "");
+
+/** Where the thing with this id is. The id is Studio's own, and every part of it is looked up or checked. */
+function placeOf(store: Store, item: unknown): Place | null {
+  const m = typeof item === "string" ? /^(made|in:([1-9]\d{0,14})):(photo|gif|clip):([a-z0-9-]+)$/.exec(item) : null;
+  const name = m?.[4];
+  if (m === null || name === undefined || !THING_NAME.test(name)) return null;
+  const type = m[3] as ThingType;
+  if (m[2] === undefined) return { dir: SHARED_DIR, type, name, project: null };
+  const row = store.prepare<[number], { id: number; name: string; dir: string }>("SELECT id, name, dir FROM frame_projects WHERE id = ?").get(Number(m[2]));
+  return row === undefined ? null : { dir: row.dir, type, name, project: { id: row.id, name: row.name } };
+}
+
+/** Frame's `show --json` of one thing as the page needs it, or what is wrong with it. A version this file can't read spoils it. */
+export function readThing(answer: Readonly<Record<string, unknown>>, item: string, at: Place, shelf: PictureShelf, here: (version: string, sha: string) => boolean): FrameThingView | string {
+  if (answer.type !== at.type || answer.name !== at.name) return "it answered about something else";
+  const { versions, list, stages, approvals, agreed, finished } = answer;
+  if (!Array.isArray(versions) || !Array.isArray(list) || !Array.isArray(stages) || !Array.isArray(approvals)) return "its answer leaves something out";
+  const lines = new Map<string, { text: string; unwanted: boolean }>();
+  for (const l of list as readonly unknown[]) if (isObject(l) && typeof l.id === "string") lines.set(l.id, { text: text(l.text), unwanted: l.sort === "never" });
+  const open = (stages as readonly unknown[]).find((s) => isObject(s) && s.state === "open");
+  const stage = isObject(open) ? open.name : null;
+  const listAgreed = isObject(agreed) && agreed.current === true;
+  const folder = `frame-work/${at.name}`;
+
+  const rows: Omit<FrameVersion, "picture">[] = [];
+  const files: ({ dir: string; folder: string; file: string; mark: string; sha: string | null } | null)[] = [];
+  for (const v of versions as readonly unknown[]) {
+    if (!isObject(v) || typeof v.id !== "string" || !/^v[1-9]\d{0,5}$/.test(v.id) || typeof v.file !== "string" || typeof v.sha !== "string" || !SHA.test(v.sha) || (v.stage !== "still" && v.stage !== "move")) return "it lists a version this Studio can't read";
+    if (!(v.answers === null || Array.isArray(v.answers)) || !Array.isArray(v.extra) || !Array.isArray(v.measured)) return "it lists a version this Studio can't read";
+    const seen: { text: string; unwanted: boolean; answer: "yes" | "no" | "unsure"; saw: string }[] = [];
+    for (const a of (v.answers ?? []) as readonly unknown[]) {
+      if (!isObject(a) || typeof a.id !== "string" || (a.answer !== "yes" && a.answer !== "no" && a.answer !== "unsure")) return "it has a viewer's answer this Studio can't read";
+      const line = lines.get(a.id) ?? { text: a.id, unwanted: false };
+      seen.push({ ...line, answer: a.answer, saw: text(a.saw) });
+    }
+    const faults = [
+      ...seen.flatMap((s) => (s.answer === "yes" ? [] : [`${s.answer === "unsure" ? "Not sure: " : s.unwanted ? "There, but not wanted: " : ""}${s.text}${s.saw === "" ? "" : ` (${s.saw})`}`])),
+      ...(v.extra as readonly unknown[]).map((x) => `Odd: ${text(x)}`),
+      ...(v.measured as readonly unknown[]).map((x) => `Measured: ${text(x)}`),
+    ];
+    const blocked: FrameBlocked | null =
+      v.rejected !== false ? "rejected" : v.unchanged !== true ? "changed" : v.stage === "move" ? "clip" : v.stage !== stage ? "closed" : !listAgreed ? "list" : v.waiting_for_viewer !== false || v.answers === null ? "viewer" : null;
+    rows.push({ id: v.id, moves: v.stage === "move", sha: v.sha, maker: typeof v.maker === "string" && v.maker !== "" ? v.maker.slice(0, 60) : null, rejected: v.rejected === true ? text(v.why_rejected) : null, seen: v.answers === null ? null : seen, faults, blocked });
+    files.push(v.stage === "still" && v.unchanged === true ? { dir: at.dir, folder, file: v.file, mark: v.sha, sha: v.sha } : null);
+  }
+  const gif = at.type === "gif" && isObject(finished) && finished.current === true && typeof finished.file === "string" && typeof finished.sha === "string" && SHA.test(finished.sha) ? { dir: at.dir, folder, file: finished.file, mark: finished.sha, sha: finished.sha } : null;
+  const keys = shelf.put(`thing:${at.dir}:${at.name}`, [...files, gif]);
+  const yes = (approvals as readonly unknown[]).find((a) => isObject(a) && a.stage === "still");
+  return {
+    item,
+    name: at.name,
+    kind: at.type === "photo" ? "still" : "moving",
+    project: at.project,
+    words: text(answer.words),
+    versions: rows.map((r, i) => ({ ...r, picture: keys[i] ?? null })),
+    best: typeof answer.best === "string" ? answer.best : null,
+    approved: isObject(yes) && typeof yes.version === "string" && typeof yes.sha === "string" ? { version: yes.version, here: here(yes.version, yes.sha), current: yes.current === true } : null,
+    finished: keys.at(-1) ?? null,
+  };
+}
+
+export function createFrameThingRoutes(desk: FrameDesk, shelf: PictureShelf): readonly ContributedRoute[] {
+  /** What Frame says about it now. */
+  async function look(store: Store, item: unknown): Promise<{ readonly view: FrameThingView; readonly at: Place; readonly program: string } | ContributedRouteResponse> {
+    const at = placeOf(store, item);
+    if (at === null || !desk.isThere(at.dir)) return NO_ITEM;
+    const ask = desk.asker();
+    if (!("program" in ask)) return refused(409, "frame_unavailable", ask.state === "old" ? `Frame ${ask.version ?? ""} is too old to show its versions: it can from version 0.5.0` : "Frame isn't installed, or is switched off");
+    const r = await desk.run(ask.program, at.dir, ["show", at.name, "--json", "--type", "request", "--quick"]);
+    const answer = answerOf(r.text);
+    const why = typeof answer === "string" ? (r.ok ? answer : r.reason) : answer.ok === true ? null : text(answer.error, 300) || r.reason;
+    if (why !== null || typeof answer === "string") return refused(409, "frame_unavailable", `Frame can't show it: ${why}`);
+    const view = readThing(answer, item as string, at, shelf, (version, sha) => store.prepare("SELECT 1 FROM events WHERE kind = 'frame_approved' AND json_extract(payload_json, '$.item') = ? AND json_extract(payload_json, '$.version') = ? AND json_extract(payload_json, '$.sha') = ? LIMIT 1").get(item as string, version, sha) !== undefined);
+    return typeof view === "string" ? refused(409, "frame_unavailable", `Frame can't show it: ${view}`) : { view, at, program: ask.program };
+  }
+
+  const thing = async (req: ContributedRouteRequest): Promise<ContributedRouteResponse> => {
+    const seen = await look(req.store, req.query.item);
+    return "view" in seen ? { status: 200, body: seen.view } : seen;
+  };
+
+  const picture = async (req: ContributedRouteRequest): Promise<ContributedRouteResponse> => {
+    const listed = shelf.get(req.params.key ?? "");
+    if (listed === undefined) return refused(404, "picture_not_listed", "Frame didn't list that picture");
+    const got = await readPicture(desk.home, desk.rootName, listed);
+    return typeof got === "string" ? refused(404, "picture_not_shown", `that picture can't be shown: ${got}`) : { status: 200, body: { type: got.type, data: got.bytes.toString("base64") } };
+  };
+
+  const approve = async (req: ContributedRouteRequest): Promise<ContributedRouteResponse> => {
+    if (req.caller?.client !== "app") return refused(403, "owner_only", "only the owner approves a picture, with the button in Studio");
+    const b = req.body;
+    if (!isObject(b) || Object.keys(b).sort().join() !== "accept,item,sha,version" || typeof b.version !== "string" || typeof b.sha !== "string" || !SHA.test(b.sha) || !Array.isArray(b.accept) || !b.accept.every((x) => typeof x === "string")) return refused(400, "invalid_body", "an approval names the picture, its fingerprint and the faults that were shown");
+    const stopped = (): boolean => req.killSwitch?.state().engaged !== false;
+    const STOPPED = refused(409, "kill_switch_engaged", "everything is stopped: nothing is approved until you resume");
+    if (stopped()) return STOPPED;
+    const before = await look(req.store, b.item);
+    if (!("view" in before)) return before;
+    const { view, at, program } = before;
+    const v = view.versions.find((x) => x.id === b.version);
+    if (v === undefined) return NO_ITEM;
+    if (v.sha !== b.sha || v.blocked === "changed") return refused(409, "picture_changed", "this isn't the picture you saw any more");
+    if (v.blocked !== null) return refused(409, "not_approvable", "this version can't be approved now");
+    const listed = v.picture === null ? undefined : shelf.get(v.picture);
+    const shown = listed === undefined ? "" : await readPicture(desk.home, desk.rootName, listed);
+    if (typeof shown === "string") return refused(409, "not_approvable", "Studio can't show this picture, so it can't be approved here");
+    if (JSON.stringify(b.accept) !== JSON.stringify(v.faults)) return refused(409, "faults_left", "what is wrong with it isn't what you were shown");
+    // Frame was asked in between, so the kill switch is asked again.
+    if (stopped()) return STOPPED;
+    const faults = v.faults.length > 0;
+    const r = await desk.run(program, at.dir, ["approve", at.name, v.id, "--words", faults ? YES_WITH_FAULTS : YES, "--sha", v.sha, "--json", ...(faults ? ["--even-so"] : [])]);
+    if (!r.ok) {
+      const answer = answerOf(r.text);
+      return refused(409, "not_approved", `Frame didn't approve it: ${typeof answer === "string" ? r.reason : text(answer.error, 300) || r.reason}`);
+    }
+    appendEvent(req.store, "frame_approved", NO_REF, { item: view.item, name: view.name, project: view.project?.name ?? null, version: v.id, sha: v.sha, faults: v.faults }, req.now().toISOString());
+    return thing({ ...req, query: { item: view.item } });
+  };
+
+  return Object.freeze([
+    { method: "GET", path: "/frame/thing", handler: thing },
+    { method: "GET", path: "/frame/picture/:key", handler: picture },
+    { method: "POST", path: "/frame/approve", handler: approve },
+  ] satisfies ContributedRoute[]);
+}

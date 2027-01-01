@@ -655,6 +655,7 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     return g("state") === "installed" ? "Frame was installed." : `Frame wasn't installed${withText(g("message"), ": ")}.`;
   },
+  frame_approved: (p) => `You approved version${withText(reader(p)("version"), " ")} of${withText(reader(p)("name"), " ")} in Frame.`,
   frame_folder_created: (p) => `You made the folder${withText(reader(p)("name"), " ")} in Frame's Library.`,
   frame_folder_renamed: (p) => `You renamed the folder${withText(reader(p)("before"), " ")} in Frame's Library${withText(reader(p)("name"), " to ")}.`,
   frame_folder_removed: (p) => `You removed the folder${withText(reader(p)("name"), " ")} from Frame's Library. What was in it stayed.`,

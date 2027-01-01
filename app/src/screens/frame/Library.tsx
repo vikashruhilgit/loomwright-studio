@@ -1,8 +1,8 @@
 // The Library (D339): everything Frame made, by kind or in the owner's own folders. A folder here is a way to arrange
 // things, not a folder on disk, so moving something never breaks a film. Dragging isn't needed: each thing has a list of
-// the folders too. Pictures aren't shown yet, so each thing shows its kind, and nothing opens: that comes later.
+// the folders too. A picture, a GIF or a clip opens its own page, and a film or series the things in it (D340).
 import { useState } from "react";
-import type { DragEvent, ReactNode } from "react";
+import type { Dispatch, DragEvent, ReactNode, SetStateAction } from "react";
 import type { FrameItem, FrameLibraryResponse, StudioBridge } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { Dialog } from "../../components/Dialog/Dialog";
@@ -12,24 +12,11 @@ import { SelectField } from "../../components/Input/Input";
 import { navigate } from "../chat/model";
 import { send, usePolledRead } from "../loomwright/cockpit-api";
 import { replyFailed } from "../schedules/model";
+import { Glyph } from "./glyphs";
 import { NameDialog } from "./NameDialog";
 import { NameProject, TAKEN } from "./NameProject";
+import { Tile, count } from "./Tile";
 import { FRAME_HASH } from "./useHash";
-
-const GLYPHS: Readonly<Record<string, string>> = {
-  still: "M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM3 16l5-4 4 3 3-2 6 4",
-  moving: "M8 5h11a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM12 9l4 3-4 3ZM3 8v8",
-  reel: "M9.500 2.500h5A2.500 2.500 0 0 1 17 5v14a2.500 2.500 0 0 1-2.500 2.500h-5A2.500 2.500 0 0 1 7 19V5a2.500 2.500 0 0 1 2.500-2.500ZM11 9.500l3.500 2.500-3.500 2.500Z",
-  film: "M4.500 5h15a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM2.500 9h19M2.500 15h19M7 5v4M12 5v4M17 5v4M7 15v4M12 15v4M17 15v4",
-  series: "M5 8h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2ZM7 5h10.500A1.500 1.500 0 0 1 19 6.500V17M10.500 2H20a2 2 0 0 1 2 2v10",
-  folder: "M3 6.500A1.500 1.500 0 0 1 4.500 5H9l2 2.500h8.500A1.500 1.500 0 0 1 21 9v8.500a1.500 1.500 0 0 1-1.500 1.500h-15A1.500 1.500 0 0 1 3 17.500Z",
-  unknown: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM12 8v5M12 16v.5",
-};
-const Glyph = ({ name }: { readonly name: string }) => (
-  <svg viewBox="0 0 24 24" aria-hidden="true">
-    <path d={GLYPHS[name] ?? GLYPHS.unknown} />
-  </svg>
-);
 
 const KINDS = [
   ["still", "Stills", "No stills yet."],
@@ -39,6 +26,12 @@ const KINDS = [
   ["series", "Series", "No series yet."],
 ] as const;
 type Shown = "all" | (typeof KINDS)[number][0] | number;
+/** What the Library shows, and in which order: kept while one of its things is open. */
+export interface LibraryView {
+  readonly shown: Shown;
+  readonly byName: boolean;
+}
+export const FIRST_VIEW: LibraryView = { shown: "all", byName: false };
 
 const CHECK = "See what the Library says before you try again.";
 const READ = { action: "Open the Library", request: "GET /frame/library", undone: "the Library can’t be shown", check: "Studio tries again by itself." };
@@ -46,11 +39,8 @@ const MOVE = { action: "Move it", request: "PUT /frame/library/place", undone: "
 const REMOVE = { action: "Remove the folder", request: "DELETE /frame/library/folders/:id", undone: "the folder is still there", check: CHECK };
 const FOLDER_TAKEN = "You already have a folder with that name.";
 
-const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
-
-/** Why what Frame made isn't listed, or null when it is. */
-function missingWords({ state, version, reason }: FrameLibraryResponse["made"]): string | null {
-  const only = "Until then you see your folders, and the films and series you named.";
+/** Why what Frame made isn't listed, or null when it is. `only`: what is still shown. */
+export function missingWords({ state, version, reason }: FrameLibraryResponse["made"], only = "Until then you see your folders, and the films and series you named."): string | null {
   if (state === "ok") return null;
   if (state === "missing") return `What Frame makes shows here once Frame is installed. ${only}`;
   if (state === "off") return `Frame is switched off in Claude’s plugin settings, so it can’t say what it made. ${only}`;
@@ -58,70 +48,13 @@ function missingWords({ state, version, reason }: FrameLibraryResponse["made"]):
   return `Frame couldn’t say everything it made${reason === null ? "" : `: ${reason}`}. Some things may be missing here.`;
 }
 
-/** What one thing says under its name. */
-function stateWords(item: FrameItem): string {
-  if (item.gone) return "Its folder is missing from your computer";
-  if (item.inside !== null) return item.inside.made === 0 ? "Nothing in it yet" : `${count(item.inside.made, "thing", "things")} made in it`;
-  return item.who === "working" ? "Being made" : item.who === "done" ? "Finished" : item.who === "broken" ? "Frame can’t read it" : "";
-}
-
-function Tile({ item, folders, busy, onMove, onRename, onDrag }: {
-  readonly item: FrameItem;
-  readonly folders: FrameLibraryResponse["folders"];
-  readonly busy: boolean;
-  readonly onMove: (folder: number | null) => void;
-  readonly onRename: () => void;
-  readonly onDrag: (id: string | null) => void;
-}) {
-  const project = item.id.startsWith("project:");
-  const words = stateWords(item);
-  return (
-    <li
-      className="frame-tile"
-      data-project={project ? "true" : undefined}
-      data-testid="frame-item"
-      draggable={folders.length > 0}
-      onDragStart={(event) => {
-        event.dataTransfer.effectAllowed = "move";
-        event.dataTransfer.setData("text/plain", item.name);
-        onDrag(item.id);
-      }}
-      onDragEnd={() => onDrag(null)}
-    >
-      <div className="frame-tile-art" data-kind={item.kind}>
-        <Glyph name={item.kind} />
-        {item.who === "waiting" || (item.inside?.waiting ?? 0) > 0 ? <em>Your turn</em> : null}
-      </div>
-      <strong title={item.name}>{item.name}</strong>
-      {words === "" ? null : <span className="frame-quiet">{words}</span>}
-      <div className="frame-tile-do">
-        {folders.length === 0 ? null : (
-          <SelectField label={`Folder for ${item.name}`} labelHidden value={item.folder ?? ""} disabled={busy} onChange={(event) => onMove(event.target.value === "" ? null : Number(event.target.value))}>
-            <option value="">In no folder</option>
-            {folders.map((f) => (
-              <option key={f.id} value={f.id}>
-                {f.name}
-              </option>
-            ))}
-          </SelectField>
-        )}
-        {project ? (
-          <Button size="row" variant="ghost" onClick={onRename} aria-label={`Rename ${item.name}`}>
-            Rename
-          </Button>
-        ) : null}
-      </div>
-    </li>
-  );
-}
-
 /** The one dialog open, if any. */
 type Asking = { readonly what: "new-folder" | "rename-folder" | "remove-folder" } | { readonly what: "film" | "series" } | { readonly what: "rename"; readonly item: FrameItem };
 
-export function Library({ api, pollMs }: { readonly api: StudioBridge; readonly pollMs: number }) {
+export function Library({ api, pollMs, view, setView }: { readonly api: StudioBridge; readonly pollMs: number; readonly view: LibraryView; readonly setView: Dispatch<SetStateAction<LibraryView>> }) {
   const { read, reload } = usePolledRead<FrameLibraryResponse>("frame-library", () => send(api, { method: "GET", path: "/frame/library" }), () => false, pollMs);
-  const [shown, setShown] = useState<Shown>("all");
-  const [byName, setByName] = useState(false);
+  const { shown, byName } = view;
+  const setShown = (next: Shown): void => setView((v) => ({ ...v, shown: next }));
   const [asking, setAsking] = useState<Asking | null>(null);
   const [dragged, setDragged] = useState<string | null>(null);
   const [over, setOver] = useState<number | null>(null);
@@ -205,7 +138,7 @@ export function Library({ api, pollMs }: { readonly api: StudioBridge; readonly 
         )}
         <span />
         {here === "film" || here === "series" ? <Button onClick={() => setAsking({ what: here })}>{`Name a ${here}`}</Button> : null}
-        <SelectField label="Sort" labelHidden value={byName ? "name" : "new"} onChange={(event) => setByName(event.target.value === "name")}>
+        <SelectField label="Sort" labelHidden value={byName ? "name" : "new"} onChange={(event) => setView((v) => ({ ...v, byName: event.target.value === "name" }))}>
           <option value="new">Newest first</option>
           <option value="name">By name</option>
         </SelectField>
@@ -233,7 +166,7 @@ export function Library({ api, pollMs }: { readonly api: StudioBridge; readonly 
         ) : null}
         <ul>
           {list.map((item) => (
-            <Tile key={item.id} item={item} folders={folders} busy={moving === item.id} onMove={(to) => void move(item.id, to)} onRename={() => setAsking({ what: "rename", item })} onDrag={setDragged} />
+            <Tile key={item.id} api={api} item={item} folders={folders} busy={moving === item.id} onMove={(to) => void move(item.id, to)} onRename={() => setAsking({ what: "rename", item })} onDrag={setDragged} />
           ))}
         </ul>
       </section>
