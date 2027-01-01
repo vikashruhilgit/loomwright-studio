@@ -35,7 +35,7 @@ export type RouteOrigin =
   | "phase-1"
   | "d267"
   | "d326"
-  | "d286" | "d287" | "d292" | "d294" | "d304" | "d313" | "d317" | "d319" | "d320" | "d327" | "d334" | "d338" | "d339" | "d340" | "d341"
+  | "d286" | "d287" | "d292" | "d294" | "d304" | "d313" | "d317" | "d319" | "d320" | "d327" | "d334" | "d338" | "d339" | "d340" | "d341" | "d342"
   | "brain"
   | "notifications"
   | "approvals"
@@ -276,6 +276,7 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "POST", path: "/frame/making/:id/make", origin: "d341" },
   { method: "POST", path: "/frame/making/:id/stop", origin: "d341" },
   { method: "POST", path: "/frame/making/:id/look", origin: "d341" },
+  { method: "POST", path: "/frame/library/delete", origin: "d342" },
   { method: "GET", path: "/triggers/:id/fires", origin: "p7-item-05" },
   { method: "GET", path: "/memory", origin: "p7-item-06" },
   { method: "GET", path: "/memory/file", origin: "p7-item-06" },
@@ -1260,9 +1261,21 @@ export interface FrameItem {
   readonly inside: { readonly made: number; readonly waiting: number } | null;
   /** Its folder on disk isn't there any more. */
   readonly gone: boolean;
+  /** How many approved things go if it goes: 1 or 0 for a thing of its own. */
+  readonly approved: number;
+  /** The room its whole folder takes (D342). Null: not counted yet, or the folder is missing. */
+  readonly size: FrameSize | null;
+}
+
+export interface FrameSize {
+  readonly bytes: number;
+  /** There is more than this: not everything could be counted. With 0 bytes, nothing could. */
+  readonly more: boolean;
 }
 
 export interface FrameLibraryResponse {
+  /** Why nothing can be moved to the Trash on this computer. Null: it can. */
+  readonly no_trash: string | null;
   readonly folders: readonly FrameFolder[];
   readonly items: readonly FrameItem[];
   /** Whether Frame could be asked what it made. `old`: it is from before it could answer. `failed`: `reason` says what went wrong. */
@@ -1273,10 +1286,32 @@ export interface FrameNameBody {
   readonly name: string;
 }
 
-/** Puts one thing in a folder, or in none. */
+/** Puts things in a folder, or in none. */
 export interface FramePlaceBody {
-  readonly item: string;
+  readonly items: readonly string[];
   readonly folder: number | null;
+}
+
+/** One thing that wasn't moved or deleted, and why. */
+export interface FrameFailed {
+  readonly item: string;
+  readonly error: string;
+  readonly message: string;
+}
+
+export interface FramePlaceResponse {
+  readonly moved: readonly string[];
+  readonly failed: readonly FrameFailed[];
+}
+
+/** `POST /frame/library/delete` (D342): each thing with what the owner was shown of it. What is no longer so isn't deleted. */
+export interface FrameDeleteBody {
+  readonly items: readonly { readonly item: string; readonly made: number | null; readonly approved: number; readonly gone: boolean }[];
+}
+
+export interface FrameDeleteResponse {
+  readonly deleted: readonly string[];
+  readonly failed: readonly FrameFailed[];
 }
 
 export interface FrameProjectBody {
@@ -1295,6 +1330,7 @@ export interface FrameInsideResponse extends FrameProject {
   readonly gone: boolean;
   readonly items: readonly FrameItem[];
   readonly made: FrameLibraryResponse["made"];
+  readonly no_trash: string | null;
 }
 
 export interface FrameThingQuery {
@@ -3477,7 +3513,8 @@ export interface ContractRouteMap {
   "POST /frame/library/folders": Route<NoQuery, FrameNameBody, FrameFolder>;
   "PUT /frame/library/folders/:id": Route<NoQuery, FrameNameBody, FrameFolder>;
   "DELETE /frame/library/folders/:id": Route<NoQuery, undefined, FrameFolder>;
-  "PUT /frame/library/place": Route<NoQuery, FramePlaceBody, FramePlaceBody>;
+  "PUT /frame/library/place": Route<NoQuery, FramePlaceBody, FramePlaceResponse>;
+  "POST /frame/library/delete": Route<NoQuery, FrameDeleteBody, FrameDeleteResponse>;
   "POST /frame/projects": Route<NoQuery, FrameProjectBody, FrameProject>;
   "PUT /frame/projects/:id": Route<NoQuery, FrameNameBody, FrameProject>;
   "GET /frame/projects/:id": Route<NoQuery, undefined, FrameInsideResponse>;
