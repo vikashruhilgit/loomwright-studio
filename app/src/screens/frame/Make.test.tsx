@@ -69,7 +69,9 @@ describe("the idea box", () => {
 describe("before a still", () => {
   it("shows the sentence with what was filled in paler, in the idea's colours", async () => {
     open(making);
-    expect((await screen.findByTestId("frame-sentence")).textContent).toBe("One red mug on a wooden table, with steam. It is a close photograph, with no writing.");
+    expect((await screen.findByTestId("frame-sentence")).textContent).toBe("One red mug on a wooden table, with steam. It is a close photograph.");
+    // The AI isn't told this, so it isn't in the sentence "Grok gets".
+    expect(screen.getByTestId("frame-never").textContent).toBe("Checked afterwards, and not told to the AI: no writing.");
     expect(screen.getAllByRole("textbox").map((t) => [t.textContent, t.className])).toEqual([["One red mug", ""], ["a wooden table", ""], ["steam", "frame-guess"], ["a close photograph", "frame-guess"], ["writing", "frame-guess"]]);
     expect((document.querySelector(".frame-sky") as HTMLElement).style.getPropertyValue("--frame-a")).toBe("#101010");
   });
@@ -116,7 +118,9 @@ describe("before a still", () => {
     };
     const button = await makeIt(4);
     const said = () => screen.getByTestId("frame-sentence").textContent;
-    empty("writing");
+    // Out of sight, but still there: it can be typed in again for as long as it has the keyboard.
+    const never = empty("writing");
+    expect([screen.getByTestId("frame-never").dataset.gone, never.isConnected]).toEqual(["true", true]);
     empty("One red mug");
     expect(said()).toBe("a wooden table, with steam. It is a close photograph.");
     // It has to say what kind of picture it is, so that one comes back on the screen before anything can be pressed.
@@ -125,12 +129,25 @@ describe("before a still", () => {
     fireEvent.blur(style);
     expect([said(), button.disabled]).toEqual(["a wooden table, with steam. It is a close photograph.", false]);
     fireEvent.click(screen.getByRole("button", { name: "Put back how it was" }));
-    expect(said()).toBe("One red mug on a wooden table, with steam. It is a close photograph, with no writing.");
+    expect(said()).toBe("One red mug on a wooden table, with steam. It is a close photograph.");
     expect(screen.queryByRole("button", { name: "Put back how it was" })).toBeNull();
     empty("writing");
     fireEvent.click(button);
     await waitFor(() => expect(pressed()).toHaveLength(1));
     expect(pressed()[0]?.req.body).toMatchObject({ parts: ["One red mug", "a wooden table", "steam"], style: "a close photograph", never: [""] });
+  });
+
+  it("can't be pressed with less than two parts, and says so", async () => {
+    open(making);
+    const button = await makeIt(4);
+    for (const name of ["One red mug", "steam"]) {
+      const part = screen.getByRole("textbox", { name: `Change: ${name}` });
+      part.textContent = "";
+      fireEvent.input(part);
+    }
+    expect([button.disabled, screen.getByTestId("frame-press-says").textContent]).toEqual([true, "Keep at least two parts of the sentence, or put it back how it was."]);
+    fireEvent.click(screen.getByRole("button", { name: "Put back how it was" }));
+    expect(button.disabled).toBe(false);
   });
 
   it("says why nothing was sent, and can be pressed again", async () => {

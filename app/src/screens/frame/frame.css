@@ -1009,8 +1009,19 @@ button.frame-tile-art:hover {
   cursor: text;
   transition: background 0.18s;
 }
-.frame-say [data-gone]:not(:focus) {
+.frame-say [data-gone]:not(:focus, :focus-within) {
   display: none;
+}
+.frame-say small {
+  display: block;
+  margin-top: var(--space-2);
+  font: 500 15px/1.5 var(--font-sans);
+  letter-spacing: 0;
+}
+/* Smaller words have smaller gaps, so the white of a part being typed in has to stay clear of its neighbours. */
+.frame-say small [role="textbox"] {
+  margin: 0 0 0 -1px;
+  padding: 1px 3px;
 }
 .frame-say::first-letter {
   text-transform: uppercase;

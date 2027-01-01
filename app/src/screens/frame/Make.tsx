@@ -1,5 +1,5 @@
-// Before a still, and while it is being made (D341), to the "Before a still" drawing. The sentence is what the AI is given,
-// and each part of it is one thing the pictures are checked against, so changing a part changes both. Shapes and quality
+// Before a still, and while it is being made (D341), to the "Before a still" drawing. The sentence is what the AI is given.
+// What must not be there is under it, because the AI isn't told that: naming it can bring it about. Each part of both is one thing the pictures are checked against, so changing a part changes both. Shapes and quality
 // are only what Frame says this AI can do. The press is the owner's yes to this list, this AI and this many.
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
@@ -68,21 +68,28 @@ const joined = (list: readonly string[], i: number, first: string, next: string)
 
 function Sentence({ plan, off, words, onWords }: { readonly plan: FramePlan; readonly off: boolean; readonly words: Words; readonly onWords: (next: Words) => void }) {
   return (
-    <div className="frame-say" data-testid="frame-sentence">
-      {plan.parts.map((p, i) => (
-        <span key={i} className="frame-joined">
-          {joined(words.parts, i, "", p.before)}
-          <Part text={p.text} now={words.parts[i] ?? ""} guess={!p.given} off={off} onText={(text) => onWords({ ...words, parts: swap(words.parts, i, text) })} />
-        </span>
-      ))}
-      . It is <Part needed text={plan.style.text} now={words.style} guess={!plan.style.given} off={off} onText={(style) => onWords({ ...words, style })} />
-      {plan.never.map((p, i) => (
-        <span key={i} className="frame-joined">
-          {joined(words.never, i, ", with no ", ", and no ")}
-          <Part text={p.text} now={words.never[i] ?? ""} guess={!p.given} off={off} onText={(text) => onWords({ ...words, never: swap(words.never, i, text) })} />
-        </span>
-      ))}
-      .
+    <div className="frame-say">
+      <span data-testid="frame-sentence">
+        {plan.parts.map((p, i) => (
+          <span key={i} className="frame-joined">
+            {joined(words.parts, i, "", p.before)}
+            <Part text={p.text} now={words.parts[i] ?? ""} guess={!p.given} off={off} onText={(text) => onWords({ ...words, parts: swap(words.parts, i, text) })} />
+          </span>
+        ))}
+        . It is <Part needed text={plan.style.text} now={words.style} guess={!plan.style.given} off={off} onText={(style) => onWords({ ...words, style })} />.
+      </span>
+      {plan.never.length === 0 ? null : (
+        <small data-gone={words.never.every(isGone) ? "true" : undefined} data-testid="frame-never">
+          Checked afterwards, and not told to the AI:{" "}
+          {plan.never.map((p, i) => (
+            <span key={i} className="frame-joined">
+              {joined(words.never, i, "no ", ", and no ")}
+              <Part text={p.text} now={words.never[i] ?? ""} guess={!p.given} off={off} onText={(text) => onWords({ ...words, never: swap(words.never, i, text) })} />
+            </span>
+          ))}
+          .
+        </small>
+      )}
     </div>
   );
 }
@@ -113,6 +120,8 @@ function Check({ api, making, plan, onPressed }: { readonly api: StudioBridge; r
   const [words, setWords] = useState(() => wordsOf(plan));
   /** Drawn afresh when it is put back: a part keeps its own text. */
   const [round, setRound] = useState(0);
+  /** The kernel takes no fewer: one part alone is hardly something to check a picture against. */
+  const few = words.parts.filter((t) => !isGone(t)).length < 2;
   const gone = [...words.parts, ...words.never].some(isGone);
   const [picked, setPicked] = useState<string | null>(before?.maker ?? null);
   const maker: FrameMaker | undefined = makers.find((m) => m.id === picked) ?? makers.find((m) => m.ready) ?? makers[0];
@@ -165,7 +174,9 @@ function Check({ api, making, plan, onPressed }: { readonly api: StudioBridge; r
       ) : (
         <>
           <p className="frame-hint" data-testid="frame-press-says">
-            {maker.ready
+            {few
+              ? "Keep at least two parts of the sentence, or put it back how it was."
+              : maker.ready
               ? `Pressing it is your yes to this. ${maker.label} gets this sentence and is asked for ${pictures(number)}, one at a time, which counts against your plan there. Then a fresh Claude session looks at them, which uses tokens.`
               : `${maker.label} isn’t ready${maker.why === null ? "" : `: ${maker.why}`}.`}
           </p>
@@ -180,7 +191,7 @@ function Check({ api, making, plan, onPressed }: { readonly api: StudioBridge; r
               <Choices label="Quality" all={maker.quality} chosen={quality} onChoose={setFine} name={(q) => q} />
             )}
             <Choices label="How many to choose from" all={COUNTS} chosen={number} onChoose={setNumber} name={String} draw={(n) => Array.from({ length: n }, (_, i) => <b key={i} style={{ width: 7, height: 16 }} />)} />
-            <button type="button" className="frame-go" disabled={!maker.ready || sending || isGone(words.style)} onClick={() => void press(maker)}>
+            <button type="button" className="frame-go" disabled={!maker.ready || sending || few || isGone(words.style)} onClick={() => void press(maker)}>
               {`Make ${pictures(number)}`}
             </button>
           </div>
