@@ -76,6 +76,42 @@ const atRest = (strip: Locator): Promise<void> => strip.evaluate(async (el) => v
 /** Where the bar's own icons are, without the talk's between them (D310). */
 const lefts = (page: Page): Promise<number[]> => page.getByTestId("dock").evaluate((bar) => [...bar.querySelectorAll("button")].filter((b) => b.closest(".talk-strip") === null).map((b) => b.getBoundingClientRect().left));
 
+test("the words of every icon stay inside the window, by the keyboard and under the pointer", async () => {
+  app = await launchApp({ ...(kernel as FixtureKernel).env, STUDIO_APP_PREFS_DIR: dir, STUDIO_APP_FAKE_OS: "1" }, dir);
+  const page = await app.firstWindow();
+  await page.setViewportSize(USUAL);
+  const dock = page.getByTestId("dock");
+  const last = dock.getByRole("button", { name: "Settings", exact: true });
+  await expect(last).toBeVisible();
+  await page.keyboard.press("Shift");
+  let shown = 0;
+  for (const button of await dock.getByRole("button").all()) {
+    shown += await button.evaluate((b) => {
+      b.focus();
+      return getComputedStyle(b, "::after").content === "none" ? 0 : 1;
+    });
+    await fits(page);
+  }
+  // One that can't be pressed shows none.
+  expect(shown).toBeGreaterThan(10);
+  await last.blur();
+
+  // The pointer stays on the last one, and so do its words: every frame, for a second.
+  const at = await last.boundingBox();
+  if (at === null) throw new Error("no Settings button");
+  await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+  await expect.poll(() => last.evaluate((b) => b.matches(":hover"))).toBe(true);
+  const frames = await last.evaluate(async (b) => {
+    const seen: boolean[] = [];
+    for (let i = 0; i < 60; i += 1) {
+      await new Promise((done) => requestAnimationFrame(done));
+      seen.push(b.matches(":hover") && document.documentElement.scrollWidth <= window.innerWidth);
+    }
+    return seen;
+  });
+  expect(frames.filter((still) => !still)).toEqual([]);
+});
+
 test("the bar starts with the fold button and Wright; nothing in it moves during a talk", async ({}, info) => {
   app = await launchApp({ ...(kernel as FixtureKernel).env, STUDIO_APP_PREFS_DIR: dir, STUDIO_APP_FAKE_OS: "1" }, dir);
   const page = await app.firstWindow();
