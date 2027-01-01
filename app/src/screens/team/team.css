@@ -126,6 +126,7 @@
   overflow: auto;
   padding: var(--space-5);
   background: var(--surface);
+  border: 1px solid var(--edge);
   box-shadow: var(--shadow-1);
   margin: 0 var(--dock-gap) var(--dock-gap) 0;
   border-radius: var(--radius-lg);
@@ -537,6 +538,7 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  border: 1px solid var(--edge);
   box-shadow: var(--shadow-1);
   background: var(--surface);
   margin: 0 var(--dock-gap) var(--dock-gap) 0;
@@ -746,8 +748,14 @@
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) auto;
   }
+  /* It floats, and the form slides under its round corners. */
+  .crew-edit-main {
+    padding-bottom: calc(var(--space-6) + var(--radius-lg));
+  }
   .crew-side {
+    position: relative;
     max-height: 300px;
+    margin-top: calc(-1 * var(--radius-lg));
     margin-left: var(--dock-gap);
     box-shadow: var(--shadow-2);
   }

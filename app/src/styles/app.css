@@ -48,7 +48,8 @@ input[type="range"],
     --edge: var(--border);
     --hairline: var(--border);
   }
-  .nav-item.selected {
+  /* The chosen one of a list: a ring, so that no row moves. */
+  :root :is(.nav-item.selected, .chat-crew-row.selected, .chat-seg button[aria-pressed="true"], .own-tab[data-open], .loomwright-mode:has(input:checked), .held-tools [aria-pressed="true"], .held-tools [data-on]) {
     box-shadow: inset 0 0 0 1px var(--border);
   }
 }
@@ -378,6 +379,7 @@ input[type="range"],
   padding: var(--space-1);
   border-radius: var(--radius-md);
   background: var(--surface-raised);
+  border: 1px solid var(--edge);
   box-shadow: var(--shadow-2);
 }
 .dock-menu button {

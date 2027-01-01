@@ -1471,6 +1471,7 @@ textarea.ask-question {
   overflow: hidden;
   border-radius: 10px 10px 0 0;
   background: var(--surface-raised);
+  outline: 1px solid var(--edge);
   box-shadow: var(--shadow-3);
 }
 .corner > header {

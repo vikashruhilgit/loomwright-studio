@@ -72,4 +72,29 @@ describe("depth instead of outlines", () => {
   it("the unseen edges are real lines where the computer asks for more contrast", () => {
     expect(app).toMatch(/@media \(prefers-contrast: more\) \{\s*:root:root:root \{[^}]*--edge: var\(--border\);[^}]*--hairline: var\(--border\);/);
   });
+
+  // A shadow never turns into an edge by itself, in a contrast theme it is not drawn at all. Frame's page comes last (D343).
+  it("everything raised has an edge to bring back", () => {
+    const sheets = readdirSync(SRC, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".css") && !/^screens.frame.|tokens\.css$/.test(f));
+    const rules = sheets.flatMap((file) => {
+      const css = readFileSync(join(SRC, file), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+      return [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ file, selector: (m[1] ?? "").trim().replace(/\s+/g, " "), body: m[2] ?? "" }));
+    });
+    /** What a rule draws, without its states: `.a .b:hover` is `.b`, and `.a > li` stays whole. */
+    const drawn = (selector: string): string[] => {
+      let bare = selector.replace(/::?[\w-]+(?=\()/g, (name) => (name === ":is" ? name : ":drop")).replace(/\[[^\]]*\]/g, "");
+      while (/:drop\([^()]*\)/.test(bare)) bare = bare.replace(/:drop\([^()]*\)/g, "");
+      return bare.split(/,(?![^(]*\))/).map((one) => {
+        const parts = one.replace(/:(hover|focus-visible|focus-within|focus|active|disabled|checked)/g, "").trim().split(/[ >]+(?![^(]*\))/);
+        const last = parts.at(-1) ?? "";
+        return last.startsWith(".") ? last : parts.join(" ");
+      });
+    };
+    const edged = new Set(rules.filter((r) => /(border|outline)[\w-]*:[^;]*var\(--(edge|border)\)/.test(r.body)).flatMap((r) => drawn(r.selector)));
+    const ring = /@media \(prefers-contrast: more\)[\s\S]*?:root :is\(([^{]*)\)\s*\{/.exec(app)?.[1] ?? "";
+    const has = (what: string): boolean => edged.has(what) || ring.includes(what.split(":is(")[0]?.trim() || what) || what.startsWith(".eventcard-btn-") || what.startsWith(".btn.");
+    const raised = rules.filter((r) => /box-shadow:[^;]*var\(--shadow-(1|2|3|key)\)/.test(r.body));
+    expect(raised.length).toBeGreaterThan(40);
+    expect(raised.flatMap((r) => drawn(r.selector).filter((what) => !has(what)).map((what) => `${r.file} ${what}`))).toEqual([]);
+  });
 });

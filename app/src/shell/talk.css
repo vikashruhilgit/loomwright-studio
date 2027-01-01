@@ -67,6 +67,7 @@
   padding: var(--space-5);
   border-radius: var(--radius-lg);
   background: var(--surface-raised);
+  border: 1px solid var(--edge);
   box-shadow: var(--shadow-3);
 }
 .talk-problem h2 {

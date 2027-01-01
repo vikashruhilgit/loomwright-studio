@@ -536,6 +536,7 @@
   border-radius: var(--radius-xs);
   background: var(--ink);
   color: var(--surface);
+  border: 1px solid var(--edge);
   box-shadow: var(--shadow-2);
   font: var(--type-caption-weight) var(--type-caption-size) / var(--type-caption-line) var(--type-caption-family);
   letter-spacing: var(--type-caption-tracking);

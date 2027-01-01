@@ -176,7 +176,7 @@
 
 .streaming-log__pill {
   padding: var(--space-0-5) var(--space-2);
-  border: 0;
+  border: 1px solid var(--edge);
   border-radius: var(--radius-full);
   background: var(--surface-raised);
   box-shadow: var(--shadow-2);

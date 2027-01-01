@@ -167,6 +167,7 @@
   overflow: auto;
   padding: var(--space-5);
   background: var(--surface);
+  border: 1px solid var(--edge);
   box-shadow: var(--shadow-1);
   margin: 0 var(--dock-gap) var(--dock-gap) 0;
   border-radius: var(--radius-lg);
