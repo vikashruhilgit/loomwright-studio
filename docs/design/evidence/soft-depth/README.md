@@ -17,4 +17,4 @@ Studio's own pages with made-up data, drawn in a headless browser. Pages are add
 | `more-contrast` | The computer asks for more contrast: real edges come back |
 | `contrast-theme` | A Windows contrast theme |
 
-The pages are light and dark.
+Each is light and dark, except the last two: `more-contrast` is light only, and `contrast-theme` has its own colours.
