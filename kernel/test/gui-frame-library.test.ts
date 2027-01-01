@@ -5,8 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ContributedRouteRequest, ContributedRouteResponse } from "../src/features/index.js";
-import { SHARED_DIR, cleanName, createFrameLibraryRoutes, readAnswer } from "../src/gui/frame-library.js";
-import type { FrameLibraryView, StatusRunner } from "../src/gui/frame-library.js";
+import { SHARED_DIR } from "../src/gui/frame-ask.js";
+import type { FrameRunner } from "../src/gui/frame-ask.js";
+import { cleanName, createFrameLibraryRoutes, readAnswer } from "../src/gui/frame-library.js";
+import type { FrameLibraryView } from "../src/gui/frame-library.js";
 import { events, loopEnv } from "./loop-helpers.js";
 import type { LoopEnv } from "./loop-helpers.js";
 
@@ -42,7 +44,7 @@ function made(dir: string, ...projects: readonly unknown[]): void {
   writeFileSync(join(home, "Frame", dir, "answer.json"), JSON.stringify({ format: 1, ok: true, projects }));
 }
 
-function call(method: string, path: string, body?: unknown, more: { id?: string | number; client?: "app" | "session"; runner?: StatusRunner } = {}): Promise<ContributedRouteResponse> {
+function call(method: string, path: string, body?: unknown, more: { id?: string | number; client?: "app" | "session"; runner?: FrameRunner } = {}): Promise<ContributedRouteResponse> {
   const routes = createFrameLibraryRoutes({ home, env: { ...process.env, ANTHROPIC_API_KEY: "secret" }, ...(more.runner === undefined ? {} : { runner: more.runner }) });
   const route = routes.find((r) => r.method === method && r.path === path);
   if (route === undefined) throw new Error(`no route ${method} ${path}`);
@@ -171,9 +173,9 @@ describe("the owner's folders", () => {
     install();
     made(SHARED_DIR, thing("mug"));
     const blog = await folder("Blog");
-    const runner: StatusRunner = async () => {
+    const runner: FrameRunner = async () => {
       await call("DELETE", FOLDER, undefined, { id: blog });
-      return { ok: true, text: JSON.stringify({ format: 1, ok: true, projects: [thing("mug")] }) };
+      return { ok: true, reason: "", text: JSON.stringify({ format: 1, ok: true, projects: [thing("mug")] }) };
     };
     expect(said(await call("PUT", PLACE, { item: "made:photo:mug", folder: blog }, { runner }))).toEqual([404, "folder_not_found"]);
   });

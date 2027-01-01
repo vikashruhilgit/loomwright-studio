@@ -7,38 +7,29 @@
 //   PUT    /frame/library/place         {item, folder}    put one thing in a folder, or in none (`null`)
 //   POST   /frame/projects              {kind, name}      a film or series, with a folder of its own under `~/Frame`
 //   PUT    /frame/projects/:id          {name}            the name on show, never the folder on disk
+//   GET    /frame/projects/:id          {…, items, made}  what is in one film or series
+//   and one thing, its pictures and Approve: `./frame-thing.ts`
 //
 // Studio arranges and Frame makes (D338). Folders, names and order are rows in Studio's store. What was made is asked of
-// Frame's own `frame status --json`, one folder at a time: its files are never read here. A Library folder isn't one on
+// Frame's own `frame status --json`, one folder at a time: only the pictures it lists are read (D340). A Library folder isn't one on
 // disk, so putting something in it can't break a project.
 //
 // Every change is the owner's: a session is refused. No path comes from a request or is taken from Frame's answer. A
 // project's folder is made once, under a name this file builds, and a link is never followed: neither `~/Frame` nor a
 // folder in it may be one.
-import { execFile } from "node:child_process";
-import { lstatSync, mkdirSync, rmdirSync } from "node:fs";
-import { homedir } from "node:os";
+import { mkdirSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
-import { defaultInstalledPluginsPath } from "../loomwright/active-install.js";
-import { updateEnv } from "../loomwright/plugin-update.js";
-import { isNewerRelease } from "../loomwright/update-state.js";
 import { NO_REF, appendEvent } from "../loop/internal.js";
 import type { Store } from "../store/store.js";
-import { locateFrame } from "./frame-install.js";
-import type { FrameInstall } from "./frame-install.js";
+import { SHARED_DIR, answerOf, frameDesk, isObject, isRealDir } from "./frame-ask.js";
+import type { FrameAskDeps, FrameMade } from "./frame-ask.js";
+import { PictureShelf } from "./frame-pictures.js";
+import type { ListedPicture } from "./frame-pictures.js";
+import { THING_NAME, createFrameThingRoutes } from "./frame-thing.js";
 
-/** Everything Frame makes is under this folder in the owner's home. */
-export const FRAME_HOME = "Frame";
-/** What belongs to no film or series. A project's folder can't get this name: theirs have no space. */
-export const SHARED_DIR = "Everything else";
-/** The first Frame that answers `status --json`. */
-export const FIRST_LISTING_VERSION = "0.5.0";
 /** What is asked of Frame. A constant: nothing from a request is added. */
 export const FRAME_STATUS_ARGS: readonly string[] = Object.freeze(["status", "--json"]);
-const ANSWER_FORMAT = 1;
-const STATUS_TIMEOUT_MS = 15_000;
-const MAX_ANSWER_BYTES = 4 * 1024 * 1024;
 const AT_ONCE = 4;
 const LONGEST_NAME = 60;
 
@@ -47,9 +38,11 @@ export type FrameProjectKind = "film" | "series";
 export type FrameItemKind = "still" | "moving" | FrameProjectKind | "unknown";
 /** Who acts next, as Frame says it: the AI, the owner, nobody, or it can't be read. */
 export type FrameWho = "working" | "waiting" | "done" | "broken";
+/** `approved`: the owner said yes, and the AI has only the finished file to make. */
+export type FrameSays = FrameWho | "approved";
 
 export interface FrameItem {
-  /** `project:<id>`, or `made:<type>:<name>` for a thing of its own. */
+  /** `project:<id>`, `made:<type>:<name>` for a thing of its own, or `in:<project>:<type>:<name>` for one in a film or series. */
   readonly id: string;
   readonly kind: FrameItemKind;
   readonly name: string;
@@ -57,33 +50,19 @@ export interface FrameItem {
   /** When it last changed, or when a project with nothing in it yet was named. */
   readonly at: string | null;
   /** Null for a project. */
-  readonly who: FrameWho | null;
+  readonly who: FrameSays | null;
+  /** The key of its picture. A project shows its newest. Null: there is none to show. */
+  readonly picture: string | null;
   /** For a project: how many things were made in it, and how many wait for the owner. Null: Frame couldn't be asked. */
   readonly inside: { readonly made: number; readonly waiting: number } | null;
   /** Its folder on disk isn't there any more. */
   readonly gone: boolean;
 }
 
-/** Whether Frame could be asked what it made. `old`: an installed Frame from before it could answer. `failed`: it was asked, and `reason` says what went wrong. */
-export interface FrameMade {
-  readonly state: "ok" | "old" | "failed" | Exclude<FrameInstall["state"], "installed">;
-  readonly version: string | null;
-  readonly reason: string | null;
-}
-
 export interface FrameLibraryView {
   readonly folders: readonly { readonly id: number; readonly name: string }[];
   readonly items: readonly FrameItem[];
   readonly made: FrameMade;
-}
-
-export type StatusRunner = (program: string, cwd: string, env: NodeJS.ProcessEnv) => Promise<{ readonly ok: true; readonly text: string } | { readonly ok: false; readonly reason: string }>;
-
-export interface FrameLibraryDeps {
-  readonly home?: string;
-  readonly installedPluginsPath?: string;
-  readonly env?: Readonly<Record<string, string | undefined>>;
-  readonly runner?: StatusRunner;
 }
 
 interface ProjectRow {
@@ -99,34 +78,19 @@ interface Made {
   readonly name: string;
   readonly type: "photo" | "gif" | "clip" | "film" | null;
   readonly who: FrameWho;
+  /** The owner said yes, and only the finished file is still to be made. */
+  readonly approved: boolean;
+  readonly picture: string | null;
   readonly changed: string | null;
 }
 
-const isObject = (v: unknown): v is Readonly<Record<string, unknown>> => typeof v === "object" && v !== null && !Array.isArray(v);
 const KIND_OF = { photo: "still", gif: "moving", clip: "moving", film: "film" } as const;
 const WHO: readonly unknown[] = ["working", "waiting", "done", "broken"];
 
-/** Runs `frame status --json` in one folder. Only what it prints on its own output is read. */
-export const runFrameStatus: StatusRunner = (program, cwd, env) =>
-  new Promise((done) => {
-    const child = execFile(program, [...FRAME_STATUS_ARGS], { cwd, env, timeout: STATUS_TIMEOUT_MS, killSignal: "SIGKILL", maxBuffer: MAX_ANSWER_BYTES, encoding: "utf8", shell: false }, (err, stdout) => {
-      if (err === null) return done({ ok: true, text: stdout });
-      const e = err as { readonly code?: unknown; readonly killed?: boolean };
-      done({ ok: false, reason: e.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" ? "its answer was too long" : e.killed === true ? "it took too long" : typeof e.code === "number" ? `it stopped with code ${e.code}` : "it could not be started" });
-    });
-    child.stdin?.end();
-  });
-
 /** What one folder's answer lists, or why it can't be used. One entry nobody can read spoils the answer: a short list would look whole. */
 export function readAnswer(text: string): readonly Made[] | string {
-  let value: unknown;
-  try {
-    value = JSON.parse(text);
-  } catch {
-    return "its answer is not JSON";
-  }
-  if (!isObject(value) || typeof value.format !== "number") return "its answer has no format";
-  if (value.format !== ANSWER_FORMAT) return `it answers in format ${value.format}, and this Studio reads format ${ANSWER_FORMAT}`;
+  const value = answerOf(text);
+  if (typeof value === "string") return value;
   if (value.ok !== true || !Array.isArray(value.projects)) return "its answer has no list";
   const made: Made[] = [];
   for (const p of value.projects as readonly unknown[]) {
@@ -134,7 +98,7 @@ export function readAnswer(text: string): readonly Made[] | string {
     const known = p.type === null || (typeof p.type === "string" && Object.hasOwn(KIND_OF, p.type));
     if (!known || !WHO.includes(p.who)) return `its answer says something of ${p.name} that this Studio doesn't know`;
     const at = typeof p.changed === "string" ? Date.parse(p.changed) : Number.NaN;
-    made.push({ name: p.name, type: p.type as Made["type"], who: p.who as FrameWho, changed: Number.isNaN(at) ? null : new Date(at).toISOString() });
+    made.push({ name: p.name, type: p.type as Made["type"], who: p.who as FrameWho, approved: p.do === "finish" && p.who === "working", picture: typeof p.picture === "string" && p.picture !== "" ? p.picture : null, changed: Number.isNaN(at) ? null : new Date(at).toISOString() });
   }
   return made;
 }
@@ -146,15 +110,6 @@ export function cleanName(value: unknown): string | null {
   return name === "" || [...name].length > LONGEST_NAME || /[\p{C}\p{Zl}\p{Zp}]/u.test(name) ? null : name;
 }
 const keyOf = (name: string): string => name.normalize("NFKC").toLowerCase();
-
-/** A real folder, not a link to one. */
-function isRealDir(path: string): boolean {
-  try {
-    return lstatSync(path).isDirectory();
-  } catch {
-    return false;
-  }
-}
 
 const refused = (status: number, error: string, message: string): ContributedRouteResponse => ({ status, body: { error, message } });
 const INVALID = refused(400, "invalid_body", "that isn't something the Library can do");
@@ -171,34 +126,28 @@ function bodyOf<K extends string>(body: unknown, ...fields: readonly K[]): Reado
 }
 const idOf = (value: string | undefined): number => (value !== undefined && /^[1-9]\d{0,14}$/.test(value) ? Number(value) : 0);
 
-export function createFrameLibraryRoutes(deps: FrameLibraryDeps = {}): readonly ContributedRoute[] {
-  const home = deps.home ?? homedir();
-  const plugins = deps.installedPluginsPath ?? defaultInstalledPluginsPath(home);
-  const root = join(home, FRAME_HOME);
-  const isThere = (dir: string): boolean => isRealDir(root) && isRealDir(join(root, dir));
+export function createFrameLibraryRoutes(deps: FrameAskDeps = {}): readonly ContributedRoute[] {
+  const desk = frameDesk(deps);
+  const { root, isThere, asker } = desk;
+  const shelf = new PictureShelf();
 
   const projects = (store: Store): readonly ProjectRow[] => store.prepare<[], ProjectRow>("SELECT id, kind, name, dir, folder_id, created_at FROM frame_projects ORDER BY id").all();
   const hasFolder = (store: Store, id: number): boolean => store.prepare("SELECT 1 FROM frame_folders WHERE id = ?").get(id) !== undefined;
   const taken = (store: Store, table: "frame_folders" | "frame_projects", name: string, but = 0): boolean => store.prepare(`SELECT 1 FROM ${table} WHERE name_key = ? AND id <> ?`).get(keyOf(name), but) !== undefined;
 
-  /** Frame's program, or why it can't be asked. */
-  function asker(): { readonly program: string; readonly version: string } | FrameMade {
-    const { install, program } = locateFrame(plugins);
-    const { state, version, reason } = install;
-    if (state !== "installed") return { state, version, reason };
-    if (version === null || program === null || (version !== FIRST_LISTING_VERSION && !isNewerRelease(FIRST_LISTING_VERSION, version))) return { state: "old", version, reason: null };
-    return { program, version };
-  }
-
   /** What was made in one folder under `~/Frame`. A folder that isn't there has nothing in it. */
   async function madeIn(program: string, dir: string): Promise<readonly Made[] | string> {
     if (!isThere(dir)) return [];
-    const path = join(root, dir);
-    const r = await (deps.runner ?? runFrameStatus)(program, path, { ...updateEnv(deps.env ?? process.env), FRAME_PROJECT: path });
+    const r = await desk.run(program, dir, FRAME_STATUS_ARGS);
     return r.ok ? readAnswer(r.text) : r.reason;
   }
 
-  const thingId = (m: Made): string => `made:${m.type ?? "unknown"}:${m.name}`;
+  const thingId = (m: Made, project?: number): string => `${project === undefined ? "made" : `in:${project}`}:${m.type ?? "unknown"}:${m.name}`;
+  const says = (m: Made): FrameSays => (m.approved ? "approved" : m.who);
+  /** The keys of a folder's pictures, in the order of its things. */
+  const picturesOf = (dir: string, list: readonly Made[]): readonly (string | null)[] =>
+    shelf.put(`folder:${dir}`, list.map((m): ListedPicture | null => (m.picture === null || m.type === null || !THING_NAME.test(m.name) ? null : { dir, folder: `${m.type === "film" ? "stories" : "frame-work"}/${m.name}`, file: m.picture, mark: m.changed ?? "", sha: null })));
+  const itemOf = (m: Made, picture: string | null, folder: number | null, project?: number): FrameItem => ({ id: thingId(m, project), kind: m.type === null ? "unknown" : KIND_OF[m.type], name: m.name, folder, at: m.changed, who: says(m), picture, inside: null, gone: false });
 
   async function view(store: Store): Promise<FrameLibraryView> {
     const ask = asker();
@@ -217,17 +166,30 @@ export function createFrameLibraryRoutes(deps: FrameLibraryDeps = {}): readonly 
       const list = typeof made === "object" ? made : null;
       const at = (list ?? []).reduce((newest, m) => (m.changed !== null && m.changed > newest ? m.changed : newest), p.created_at);
       const inside = list === null ? null : { made: list.length, waiting: list.filter((m) => m.who === "waiting").length };
-      return { id: `project:${p.id}`, kind: p.kind, name: p.name, folder: p.folder_id, at, who: null, inside, gone: !isThere(p.dir) };
+      const pictures = list === null ? [] : picturesOf(p.dir, list);
+      const newest = (list ?? []).reduce((best, m, i) => (pictures[i] != null && (best === -1 || (m.changed ?? "") > (list?.[best]?.changed ?? "")) ? i : best), -1);
+      return { id: `project:${p.id}`, kind: p.kind, name: p.name, folder: p.folder_id, at, who: null, picture: pictures[newest] ?? null, inside, gone: !isThere(p.dir) };
     });
     const loose = answers.get(SHARED_DIR);
-    for (const m of typeof loose === "object" ? loose : []) {
-      const id = thingId(m);
-      items.push({ id, kind: m.type === null ? "unknown" : KIND_OF[m.type], name: m.name, folder: filed.get(id) ?? null, at: m.changed, who: m.who, inside: null, gone: false });
-    }
+    const list = typeof loose === "object" ? loose : [];
+    const pictures = picturesOf(SHARED_DIR, list);
+    list.forEach((m, i) => items.push(itemOf(m, pictures[i] ?? null, filed.get(thingId(m)) ?? null)));
     const wrong = [...answers.values()].find((a): a is string => typeof a === "string");
     const folders = store.prepare<[], { id: number; name: string }>("SELECT id, name FROM frame_folders ORDER BY name_key").all();
     return { folders, items, made: "program" in ask ? { state: wrong === undefined ? "ok" : "failed", version: ask.version, reason: wrong ?? null } : ask };
   }
+
+  /** What is in one film or series. */
+  const inProject = async (req: ContributedRouteRequest): Promise<ContributedRouteResponse> => {
+    const row = req.store.prepare<[number], ProjectRow>("SELECT id, kind, name, dir, folder_id, created_at FROM frame_projects WHERE id = ?").get(idOf(req.params.id));
+    if (row === undefined) return NO_ITEM;
+    const ask = asker();
+    const answer = "program" in ask ? await madeIn(ask.program, row.dir) : [];
+    const list = typeof answer === "string" ? [] : answer;
+    const pictures = picturesOf(row.dir, list);
+    const made: FrameMade = "program" in ask ? { state: typeof answer === "string" ? "failed" : "ok", version: ask.version, reason: typeof answer === "string" ? answer : null } : ask;
+    return { status: 200, body: { id: row.id, kind: row.kind, name: row.name, gone: !isThere(row.dir), items: list.map((m, i) => itemOf(m, pictures[i] ?? null, null, row.id)), made } };
+  };
 
   /** A change of the owner's: refused to a session before anything is read. */
   const owners =
@@ -372,5 +334,7 @@ export function createFrameLibraryRoutes(deps: FrameLibraryDeps = {}): readonly 
     { method: "PUT", path: "/frame/library/place", handler: owners(place) },
     { method: "POST", path: "/frame/projects", handler: owners(addProject) },
     { method: "PUT", path: "/frame/projects/:id", handler: owners(renameProject) },
+    { method: "GET", path: "/frame/projects/:id", handler: inProject },
+    ...createFrameThingRoutes(desk, shelf),
   ] satisfies ContributedRoute[]);
 }
