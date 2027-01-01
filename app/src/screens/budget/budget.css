@@ -166,8 +166,10 @@
   min-height: 0;
   overflow: auto;
   padding: var(--space-5);
-  border-left: 1px solid var(--hairline);
   background: var(--surface);
+  box-shadow: var(--shadow-1);
+  margin: 0 var(--dock-gap) var(--dock-gap) 0;
+  border-radius: var(--radius-lg);
 }
 .budget-blk {
   display: flex;
@@ -375,9 +377,10 @@
   height: 64px;
   padding: var(--space-2) var(--space-3);
   overflow: hidden;
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-md);
   background: var(--surface);
+  box-shadow: var(--shadow-1);
 }
 .budget-evc:focus-visible {
   outline-offset: -2px;
@@ -484,9 +487,9 @@
   max-width: 480px;
   margin: var(--space-6) auto;
   padding: var(--space-5);
-  border: 1px solid var(--danger);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-md);
-  background: var(--surface);
+  background: var(--danger-soft);
 }
 .budget-fail-head {
   display: flex;
@@ -509,9 +512,10 @@
   flex-direction: column;
   gap: var(--space-2);
   padding: var(--space-3);
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-md);
   background: var(--surface);
+  box-shadow: var(--shadow-1);
 }
 .budget-skel i:nth-child(2) {
   width: 70%;
@@ -552,9 +556,10 @@
   flex-direction: column;
   gap: var(--space-1);
   padding: var(--space-3);
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-md);
   background: var(--surface);
+  box-shadow: var(--shadow-1);
 }
 .budget-alert > p {
   margin: 0;
@@ -668,9 +673,10 @@
   flex-direction: column;
   gap: var(--space-2);
   padding: var(--space-3);
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-md);
   background: var(--surface);
+  box-shadow: var(--shadow-1);
 }
 .limit-card h3,
 .limit-card p {

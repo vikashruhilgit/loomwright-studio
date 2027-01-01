@@ -11,6 +11,9 @@ Studio's own pages with made-up data, drawn in a headless browser. Pages are add
 | `approvals` | Approvals, with a merge that waits |
 | `tasks` | Tasks: the strip only on what waits |
 | `automations` | Automations |
+| `loomwright` | Loomwright's Lanes: the strip on the lane that waits |
+| `team-side` | Team's side panel |
+| `health`, `settings`, `integrations`, `memory`, `budget`, `playbook`, `schedules`, `browser` | The other pages |
 | `more-contrast` | The computer asks for more contrast: real edges come back |
 | `contrast-theme` | A Windows contrast theme |
 

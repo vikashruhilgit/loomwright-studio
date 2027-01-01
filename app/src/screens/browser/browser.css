@@ -59,7 +59,6 @@
   gap: 10px;
   min-width: 0;
   padding: 0 var(--space-2) 0 var(--space-3);
-  border-bottom: 1px solid var(--hairline);
   white-space: nowrap;
   -webkit-app-region: drag;
 }
@@ -161,9 +160,10 @@
 }
 .browser-card {
   padding: var(--space-5);
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-md);
   background: var(--surface);
+  box-shadow: var(--shadow-1);
 }
 .browser-task-words {
   overflow-wrap: anywhere;
@@ -266,10 +266,12 @@
   height: var(--row-height);
   margin: 0 var(--space-2);
   padding: 0 var(--space-2);
-  border: 1px solid var(--border);
+  border: 1px solid var(--edge);
+  border-bottom-color: var(--border);
   border-radius: var(--radius-sm);
-  background: var(--surface-sunken);
+  background: var(--field);
   -webkit-app-region: no-drag;
+  box-shadow: var(--shadow-well);
 }
 .own-address:focus-within {
   outline: 2px solid var(--focus);
@@ -318,10 +320,10 @@
   max-height: calc(100vh - 120px);
   padding: 14px;
   overflow-y: auto;
-  border: 1px solid var(--border);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-md);
   outline: 0;
-  background: var(--surface);
+  background: var(--surface-raised);
   box-shadow: var(--shadow-2);
   color: var(--ink);
   font-size: 13px;
@@ -364,9 +366,6 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
-}
-.eye-popup .btn[data-variant="danger"] {
-  border-color: var(--border);
 }
 .eye-site-name {
   min-width: 0;
@@ -690,12 +689,14 @@
 .login-input {
   height: 28px;
   padding: 0 9px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--edge);
+  border-bottom-color: var(--border);
   border-radius: var(--radius-sm);
-  background: var(--surface);
+  background: var(--field);
   color: var(--ink);
   font: inherit;
   font-size: 13px;
+  box-shadow: var(--shadow-well);
 }
 .login-hidden {
   padding-left: 74px;
@@ -792,7 +793,6 @@
   justify-content: space-between;
   gap: var(--space-3);
   padding: 7px 12px;
-  border-top: 1px solid var(--hairline);
   background: var(--ground);
   color: var(--ink-secondary);
   font-size: 12px;
@@ -860,19 +860,22 @@
   min-width: 0;
   height: 34px;
   padding: 0 10px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--edge);
+  border-bottom-color: var(--border);
   border-radius: var(--radius-sm);
-  background: var(--surface);
+  background: var(--field);
   color: var(--ink);
   font: inherit;
+  box-shadow: var(--shadow-well);
 }
 .ask-way {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 2px;
   padding: 10px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-sm);
+  background: var(--inset);
 }
 .ask-way[data-chosen] {
   border-color: var(--accent);
@@ -911,14 +914,16 @@
   margin-top: 6px;
   padding: 8px 10px;
   overflow: auto;
-  border: 1px solid var(--border);
+  border: 1px solid var(--edge);
+  border-bottom-color: var(--border);
   border-radius: var(--radius-sm);
-  background: var(--surface);
+  background: var(--field);
   color: var(--ink);
   font-size: 12px;
   line-height: 17px;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+  box-shadow: var(--shadow-well);
 }
 .ask-way p {
   color: var(--ink-secondary);
@@ -960,8 +965,9 @@ textarea.ask-question {
   align-items: center;
   gap: 10px;
   padding: 6px;
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-sm);
+  background: var(--inset);
 }
 .ask-thumb {
   display: grid;
@@ -1082,9 +1088,9 @@ textarea.ask-question {
 .held-card,
 .held-bar {
   position: absolute;
-  border: 1px solid var(--border);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-md);
-  background: var(--surface);
+  background: var(--surface-raised);
   box-shadow: var(--shadow-2);
   color: var(--ink);
 }
@@ -1152,8 +1158,8 @@ textarea.ask-question {
   font-size: 12px;
 }
 .held-tools :is(button[aria-pressed="true"], label[data-on]) {
-  background: var(--surface);
-  box-shadow: var(--shadow-1);
+  background: var(--key);
+  box-shadow: var(--shadow-key);
   color: var(--accent);
 }
 .held-glyph {
@@ -1510,7 +1516,6 @@ textarea.ask-question {
   justify-content: space-between;
   gap: var(--space-3);
   padding: var(--space-2) var(--space-3);
-  border-bottom: 1px solid var(--hairline);
   background: var(--attention-soft);
 }
 .own-note p {
@@ -1543,7 +1548,6 @@ textarea.ask-question {
 .tab-list {
   margin: 2px 0 var(--space-1) 15px;
   padding: 0 0 0 6px;
-  border-left: 1px solid var(--hairline);
   list-style: none;
 }
 .nav-item.selected:has(+ .tab-list) {
@@ -1630,8 +1634,8 @@ textarea.ask-question {
   border-radius: var(--radius-sm);
 }
 .own-tab[data-open] {
-  background: var(--surface);
-  box-shadow: 0 0 0 1px var(--hairline);
+  background: var(--key);
+  box-shadow: var(--shadow-key);
 }
 .own-tab[data-open] .tab-entry {
   color: var(--ink);

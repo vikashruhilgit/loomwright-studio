@@ -60,9 +60,9 @@ describe("text-entry controls are visibly controls", () => {
     expect(composer).toMatch(/box-shadow:\s*var\(--shadow-2\)/);
     const memory = readFileSync(join(SRC, "screens/memory/memory.css"), "utf8");
     const browser = readFileSync(join(SRC, "screens/browser/browser.css"), "utf8");
-    expect(/\n\.ask-question \{([^}]*)\}/.exec(browser)?.[1] ?? "").toMatch(/border:\s*1px solid var\(--border\)/);
-    expect(/\n\.login-input \{([^}]*)\}/.exec(browser)?.[1] ?? "").toMatch(/border:\s*1px solid var\(--border\)/);
-    expect(/\n\.memory-field \{([^}]*)\}/.exec(memory)?.[1] ?? "").toMatch(/border:\s*1px solid var\(--border\)/);
+    expect(/\n\.ask-question \{([^}]*)\}/.exec(browser)?.[1] ?? "").toMatch(/border-bottom-color:\s*var\(--border\)/);
+    expect(/\n\.login-input \{([^}]*)\}/.exec(browser)?.[1] ?? "").toMatch(/border-bottom-color:\s*var\(--border\)/);
+    expect(/\n\.memory-field \{([^}]*)\}/.exec(memory)?.[1] ?? "").toMatch(/border-bottom-color:\s*var\(--border\)/);
   });
 });
 

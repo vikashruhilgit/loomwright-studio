@@ -125,8 +125,10 @@
   min-height: 0;
   overflow: auto;
   padding: var(--space-5);
-  border-left: 1px solid var(--hairline);
   background: var(--surface);
+  box-shadow: var(--shadow-1);
+  margin: 0 var(--dock-gap) var(--dock-gap) 0;
+  border-radius: var(--radius-lg);
 }
 .team-insp-head {
   display: flex;
@@ -224,8 +226,9 @@
   gap: var(--space-2);
   margin-top: var(--space-2);
   padding: var(--space-2);
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-sm);
+  background: var(--inset);
 }
 .team-insp-draft-actions {
   display: flex;
@@ -534,8 +537,10 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  border-left: 1px solid var(--hairline);
+  box-shadow: var(--shadow-1);
   background: var(--surface);
+  margin: 0 var(--dock-gap) var(--dock-gap) 0;
+  border-radius: var(--radius-lg);
 }
 .crew-side-head {
   display: flex;
@@ -615,7 +620,6 @@
   flex-direction: column;
   gap: var(--space-3);
   padding: var(--space-4) var(--space-5) var(--space-5);
-  border-top: 1px solid var(--hairline);
 }
 .crew-side-actions {
   display: flex;
@@ -634,10 +638,11 @@
   color: var(--ink);
 }
 .crew-box {
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-md);
   background: var(--surface);
   overflow: hidden;
+  box-shadow: var(--shadow-1);
 }
 .crew-opt {
   display: grid;
@@ -743,8 +748,7 @@
   }
   .crew-side {
     max-height: 300px;
-    border-left: 0;
-    border-top: 1px solid var(--hairline);
+    margin-left: var(--dock-gap);
     box-shadow: var(--shadow-2);
   }
   .crew-side-head {

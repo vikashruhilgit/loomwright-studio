@@ -35,7 +35,7 @@
   padding: var(--space-1) var(--space-2);
   border-radius: var(--radius-full);
   background: var(--surface-raised);
-  box-shadow: var(--shadow-1);
+  box-shadow: var(--shadow-2);
   color: var(--ink-tertiary);
   font-family: var(--type-caption-family);
   font-size: var(--type-caption-size);
