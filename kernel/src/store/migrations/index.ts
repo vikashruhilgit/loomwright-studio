@@ -63,6 +63,7 @@ import { removedWorkspaces } from "./062_removed_workspaces.js";
 import { tokenLimits } from "./063_token_limits.js";
 import { pollWatches } from "./064_poll_watches.js";
 import { yahooDrafts } from "./065_yahoo_drafts.js";
+import { frameLibrary } from "./066_frame_library.js";
 import type { Migration } from "./types.js";
 
 export type { Migration } from "./types.js";
@@ -134,4 +135,5 @@ export const migrations: readonly Migration[] = [
   tokenLimits,
   pollWatches,
   yahooDrafts,
+  frameLibrary,
 ];
