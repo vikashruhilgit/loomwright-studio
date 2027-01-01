@@ -11,7 +11,7 @@ import { send } from "../loomwright/cockpit-api";
 import { replyFailed } from "../schedules/model";
 
 /** What the kernel refuses in a name, in the page's words. */
-const REFUSED: Readonly<Record<string, string>> = {
+export const REFUSED: Readonly<Record<string, string>> = {
   invalid_name: "A name has 1 to 60 letters, on one line.",
 };
 
