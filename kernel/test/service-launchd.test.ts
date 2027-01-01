@@ -7,6 +7,7 @@
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { KeychainReader } from "../src/auth/keychain.js";
 import { authProviderFromEnv } from "../src/auth/provider-env.js";
@@ -31,6 +32,8 @@ import {
   THROTTLE_INTERVAL_SECONDS,
   UNREAD_PLIST_BUILD_VALUES_WARNING,
   VERSION_MANAGER_DIRS,
+  PREVIOUS_STORE_DIRNAME,
+  REPLACED_STORE_DIRNAME,
   copyKernelApp,
   defaultExec,
   installService,
@@ -1370,6 +1373,148 @@ describe("verifyServiceStart (H07, A3)", () => {
     const result = await verifyServiceStart({ dataDir }, probe().value, l.deps);
     expect(result.ok ? "" : result.lines.at(-1)).toBe("studio service: no Studio kernel is running now");
     expect(existsSync(plistPath(homeDir))).toBe(false);
+  });
+});
+
+// Found on 2027-01-01: the new kernel migrates the database at its start, so the kernel a rollback brought back refused
+// to open it and no kernel ran at all.
+describe("the database in the way back", () => {
+  const TOKEN = "ab".repeat(32);
+  const PID = 4242;
+  const kept = () => join(dataDir, "app", PREVIOUS_STORE_DIRNAME);
+  const replaced = () => join(dataDir, REPLACED_STORE_DIRNAME);
+
+  /** Write to `studio.db` and leave it as a killed kernel does: what was written is still in the log beside it. */
+  function write(dir: string, sql: string): void {
+    const live = join(tmp, "live");
+    rmSync(live, { recursive: true, force: true });
+    mkdirSync(live, { recursive: true });
+    mkdirSync(dir, { recursive: true });
+    const names = readdirSync(dir).filter((n) => n.startsWith("studio.db"));
+    for (const n of names) cpSync(join(dir, n), join(live, n));
+    const db = new Database(join(live, "studio.db"));
+    db.pragma("journal_mode = WAL");
+    db.exec(sql);
+    for (const n of readdirSync(live)) cpSync(join(live, n), join(dir, n));
+    db.close();
+  }
+
+  const SCHEMA_1 = "CREATE TABLE schema_migrations (version INTEGER); INSERT INTO schema_migrations VALUES (1); CREATE TABLE notes (body TEXT); INSERT INTO notes VALUES ('before');";
+  const MIGRATE = "INSERT INTO schema_migrations VALUES (2); INSERT INTO notes VALUES ('by the new kernel');";
+
+  function read(dir: string): { versions: unknown[]; notes: unknown[] } {
+    const db = new Database(join(dir, "studio.db"), { readonly: true });
+    const out = { versions: db.prepare("SELECT version FROM schema_migrations").pluck().all(), notes: db.prepare("SELECT body FROM notes").pluck().all() };
+    db.close();
+    return out;
+  }
+
+  /** An upgrade whose new kernel does `start` to the database, then never answers; the restored one runs as `PID`. */
+  async function failedUpgrade(start: () => void) {
+    const l = launchctl({ loaded: true, pid: (_clock, boots) => (boots >= 2 ? PID : undefined) });
+    const r = installService({ dataDir, sourceRoot, env: {} }, l.deps);
+    start();
+    writeFileSync(join(dataDir, "api.json"), JSON.stringify({ port: 4100, host: "127.0.0.1", pid: PID, started_at: "2027-01-01T00:00:00.000Z" }));
+    const probe = {
+      keychain: { read: () => TOKEN },
+      fetch: (async () => new Response(JSON.stringify({ kernel: { version: VERSION, pid: PID } }), { status: 200 })) as unknown as typeof fetch,
+      isPidAlive: () => true,
+    };
+    return verifyServiceStart({ dataDir, errLogOffset: r.errLogOffset, previous: r.previous }, probe, l.deps);
+  }
+
+  beforeEach(() => {
+    verifiedInstall({ dataDir, sourceRoot, env: {} }, launchctl().deps);
+    write(dataDir, SCHEMA_1);
+  });
+
+  it("a new kernel that migrates and then fails: the old kernel gets the database it can open, and the changed one is kept", async () => {
+    const result = await failedUpgrade(() => write(dataDir, MIGRATE));
+    expect(result.ok ? undefined : result.running).toEqual({ pid: PID, version: VERSION });
+    expect(read(dataDir)).toEqual({ versions: [1], notes: ["before"] });
+    expect(read(replaced())).toEqual({ versions: [1, 2], notes: ["before", "by the new kernel"] });
+    expect(result.ok ? [] : result.lines).toContain(
+      `studio service: restored the database from before this install; the one the new kernel had changed is in ${replaced()}`,
+    );
+    expect(existsSync(kept())).toBe(false);
+  });
+
+  it("a new kernel that fails without changing the schema: the database stays, with what was written meanwhile", async () => {
+    await failedUpgrade(() => write(dataDir, "INSERT INTO notes VALUES ('meanwhile');"));
+    expect(read(dataDir).notes).toEqual(["before", "meanwhile"]);
+    expect(existsSync(replaced())).toBe(false);
+    expect(existsSync(kept())).toBe(false);
+  });
+
+  it("an interrupted install that migrated, then a failed one: the copy the old kernel can open is not overwritten", async () => {
+    installService({ dataDir, sourceRoot, env: {} }, launchctl({ loaded: true }).deps);
+    write(dataDir, MIGRATE);
+    await failedUpgrade(() => {});
+    expect(read(dataDir)).toEqual({ versions: [1], notes: ["before"] });
+    expect(read(replaced()).notes).toEqual(["before", "by the new kernel"]);
+  });
+
+  it("an interrupted install that migrated, then one that can't load its kernel with none running: the old kernel's database is back", () => {
+    installService({ dataDir, sourceRoot, env: {} }, launchctl({ loaded: true }).deps);
+    write(dataDir, MIGRATE);
+    const l = launchctl({ fail: "bootstrap" });
+    const message = thrown(() => installService({ dataDir, sourceRoot, env: {} }, l.deps));
+    expect(message).toContain("(not loaded, as before); restored the database from before this install");
+    expect(message).not.toContain("\n");
+    expect(read(dataDir)).toEqual({ versions: [1], notes: ["before"] });
+    expect(read(replaced()).notes).toEqual(["before", "by the new kernel"]);
+  });
+
+  it("the same when launchd has the new kernel after all: its database isn't changed under it", () => {
+    installService({ dataDir, sourceRoot, env: {} }, launchctl({ loaded: true }).deps);
+    write(dataDir, MIGRATE);
+    const l = launchctl({ fail: "bootstrap" });
+    let tried = false;
+    const exec: ServiceExec = (file, args, options) => {
+      if (args[0] === "bootstrap") tried = true;
+      return tried && args[0] === "print" ? { status: 0, stderr: "", stdout: "" } : (l.deps.exec as ServiceExec)(file, args, options);
+    };
+    const message = thrown(() => installService({ dataDir, sourceRoot, env: {} }, { ...l.deps, exec }));
+    expect(message).toContain("a kernel is loaded, so the database stays as it is");
+    expect(read(dataDir).versions).toEqual([1, 2]);
+    expect(existsSync(kept())).toBe(true);
+  });
+
+  it("an interrupted install that didn't migrate: the next install copies the database as it is now", async () => {
+    installService({ dataDir, sourceRoot, env: {} }, launchctl({ loaded: true }).deps);
+    write(dataDir, "INSERT INTO notes VALUES ('days later');");
+    await failedUpgrade(() => write(dataDir, MIGRATE));
+    expect(read(dataDir)).toEqual({ versions: [1], notes: ["before", "days later"] });
+  });
+
+  it("a verified start drops the copy and leaves the database alone", () => {
+    const r = installService({ dataDir, sourceRoot, env: {} }, launchctl({ loaded: true }).deps);
+    expect(read(kept()).notes).toEqual(["before"]);
+    write(dataDir, MIGRATE);
+    removeOldKernelApps(r.dataDir, r.version);
+    expect(existsSync(kept())).toBe(false);
+    expect(read(dataDir).versions).toEqual([1, 2]);
+  });
+
+  it("the copy is made only once the old kernel is gone, and before the new one starts", () => {
+    const l = launchctl({ loaded: true, stillLoaded: 2 });
+    const exec: ServiceExec = (file, args, options) => {
+      if (args[0] === "bootout" || args[0] === "print") expect(existsSync(kept())).toBe(false);
+      if (args[0] === "bootstrap") expect(existsSync(kept())).toBe(true);
+      return (l.deps.exec as ServiceExec)(file, args, options);
+    };
+    installService({ dataDir, sourceRoot, env: {} }, { ...l.deps, exec });
+  });
+
+  it("a database that can't be copied ends the install, and the old kernel is loaded again", () => {
+    // A dir where the database is: it can't be copied as a file.
+    const l = launchctl({ loaded: true });
+    rmSync(join(dataDir, "studio.db"));
+    mkdirSync(join(dataDir, "studio.db"));
+    const message = thrown(() => installService({ dataDir, sourceRoot, env: {} }, l.deps));
+    expect(message).toMatch(/^studio service: copying the database before the new kernel starts failed: .*; restored the previous agent .* and loaded it again/);
+    expect(message).not.toContain("\n");
+    expect(l.verbs().filter((v) => v === "bootstrap")).toHaveLength(1);
   });
 });
 

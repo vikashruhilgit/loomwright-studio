@@ -230,14 +230,16 @@ test("a page can copy text, formatted text and a picture, once for each of the o
     await input.click(await spot(0.5));
   };
   const text = (): Promise<string> => app.evaluate(({ clipboard }) => clipboard.readText());
+  /** Chromium tells the page "yes" when it has handed the copy over, a few milliseconds before it is on the clipboard. */
+  const holds = (words: string): Promise<void> => expect.poll(text).toBe(words);
 
   await click('says(navigator.clipboard.writeText("tide table"))');
   await expect.poll(said).toEqual(["yes"]);
-  expect(await text()).toBe("tide table");
+  await holds("tide table");
 
   await click('put([["text/plain", "high tide"], ["text/html", "<b>high</b> tide"]])');
   await expect.poll(said).toEqual(["yes"]);
-  expect(await text()).toBe("high tide");
+  await holds("high tide");
   const html = await app.evaluate(async ({ clipboard }) => await (await clipboard.read())[0]?.getType("text/html").then((blob) => (blob as Blob).text()) ?? "");
   expect(html).toMatch(/<b[^>]*>high<\/b>/);
 
@@ -246,6 +248,7 @@ test("a page can copy text, formatted text and a picture, once for each of the o
   await expect.poll(() => run("window.picture !== undefined")).toBe(true);
   await click('put([["image/png", new Blob([picture, "behind the picture"])]])');
   await expect.poll(said).toEqual(["yes"]);
+  await holds("");
   const picture = await app.evaluate(async ({ clipboard, nativeImage }) => {
     const item = (await clipboard.read())[0];
     const bytes = Buffer.from(await ((await item?.getType("image/png")) as Blob).arrayBuffer());
@@ -260,7 +263,7 @@ test("a page can copy text, formatted text and a picture, once for each of the o
   // A second one from the same click, one that comes too late, a format of the page's own, and reading.
   await click('says(navigator.clipboard.writeText("first")).then(() => says(navigator.clipboard.writeText("second")))');
   await expect.poll(said).toEqual(["yes", "NotAllowedError"]);
-  expect(await text()).toBe("first");
+  await holds("first");
   await click('setTimeout(() => says(navigator.clipboard.writeText("late")), 2500)');
   await expect.poll(said).toEqual(["NotAllowedError"]);
   expect(await text()).toBe(BEFORE);
