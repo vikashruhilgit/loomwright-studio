@@ -131,6 +131,22 @@ describe("one thing", () => {
     expect(await why({ answers: null })).toBe("viewer");
   });
 
+  it("says when no viewer this page asks could ever look at one, and only for what was made here", async () => {
+    const huge = Buffer.concat([PICTURE, Buffer.alloc(3_800_000)]);
+    const gif = Buffer.concat([Buffer.from("GIF89a"), Buffer.from([30, 0, 20, 0]), Buffer.alloc(20)]);
+    const files = [PICTURE, huge, gif];
+    files.forEach((f, i) => writeFileSync(folder("versions", `v${i + 1}.png`), f));
+    says(shown({ versions: files.map((f, i) => version({ id: `v${i + 1}`, file: `frame-work/mug/versions/v${i + 1}.png`, sha: shaOf(f), answers: null, waiting_for_viewer: true })) }));
+    const blocked = async () => (await look()).versions.map((v) => v.blocked);
+    // Another AI made it, and may have another way to have it looked at.
+    expect(await blocked()).toEqual(["viewer", "viewer", "viewer"]);
+    env.store.prepare("INSERT INTO frame_makes (idea, status, name, started_at, changed_at) VALUES ('a mug', 'done', 'mug', '2027-01-01', '2027-01-01')").run();
+    expect(await blocked()).toEqual(["viewer", "too_large", "wrong_kind"]);
+    // From 0.7.0 on Frame makes a copy that can be looked at.
+    install("0.7.0");
+    expect(await blocked()).toEqual(["viewer", "viewer", "viewer"]);
+  });
+
   it("uses no answer with a version it can't read, or about something else", async () => {
     for (const bad of [{ versions: [version(), version({ id: "latest" })] }, { versions: [version({ sha: "1" })] }, { versions: [version({ answers: [{ id: "m1", answer: "maybe" }] })] }, { versions: [version({ stage: "end" })] }, { name: "cup" }, { type: "gif" }, { approvals: undefined }, { format: 2 }]) {
       says(shown(bad));

@@ -67,14 +67,16 @@ The owner, by voice: a choice of quality and of shape for a still, a moving pict
 
 ### Making a still, as built
 
-[Before a still](built-before-a-still.webp), [a part being changed, in the dark](built-before-a-still-dark.webp), [a narrow window](built-before-a-still-narrow.webp), [being made](built-making.webp), [it may have counted](built-may-have-counted.webp), [nobody has looked yet](built-thing-unseen.webp), [naming a film](built-name.webp). What is different from the drawing:
+[Before a still](built-before-a-still.webp), [a part being changed, in the dark](built-before-a-still-dark.webp), [a narrow window](built-before-a-still-narrow.webp), [being made](built-making.webp), [it may have counted](built-may-have-counted.webp), [nobody has looked yet](built-thing-unseen.webp), [too large to be looked at](built-thing-too-large.webp), [naming a film](built-name.webp). What is different from the drawing:
 
 - The line above the row says what the press does: which AI, how many, and that a fresh Claude session looks at them.
 - There is no "Start from a picture of yours": it isn't built.
 - Behind the sentence are the idea's colours and no picture, because there is none yet.
 - Other AIs can't be used by hand from here yet.
+- A part can be emptied, and then it is left out. One press puts everything back.
+- A picture too large for the viewer is no dead end from Frame 0.7.0 on, which gives the viewer a smaller copy. With an older Frame the page says so, and the other pictures are still looked at.
 
-The whole way was tried with Frame's own code, 0.5.0 and 0.6.0, in a scratch folder. A small program stood in for Grok, and typed answers for both Claude sessions. **Nothing was sent to Grok, and no Claude session ran.** In these pictures the words of the sentence are typed too, and the mugs were drawn by the 3D program.
+The whole way was tried with Frame's own code, 0.5.0, 0.6.0 and 0.7.0, in a scratch folder. A small program stood in for Grok, and typed answers for both Claude sessions. **Nothing was sent to Grok, and no Claude session ran.** In these pictures the words of the sentence are typed too, and the mugs were drawn by the 3D program.
 
 ## The other screens
 

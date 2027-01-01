@@ -60,15 +60,21 @@ let made: number;
 /** The sessions started, each with what ends it. */
 let started: { params: StartSessionParams; id: number; end: (status: SessionStatus) => void }[];
 let admission: Error | null;
+/** A version's file where it isn't the small one, by its number. */
+let files: Record<number, Buffer>;
+/** What `brief --json` gives for the versions, as Frame 0.7.0 does. Null: an older Frame, with words only. */
+let copies: (() => object[]) | null;
 
 const work = (...more: readonly string[]): string => join(home, "Frame", SHARED_DIR, "frame-work", ...more);
 const fine = (body: object = {}) => ({ ok: true, text: JSON.stringify({ format: 1, ok: true, sent: true, private: [], versions: [`v${++made}`], ...body }), reason: "" });
-const sha = createHash("sha256").update(PNG).digest("hex");
+const shaOf = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex");
+/** More than a session can be shown. */
+const HUGE = Buffer.concat([PNG, Buffer.alloc(3_800_000)]);
 
 beforeEach(() => {
   env = loopEnv("2027-01-01T10:00:00.000Z");
   home = mkdtempSync(join(tmpdir(), "frame-make-"));
-  [asked, sends, refuses, started, made, judged, admission] = [[], [], {}, [], 0, undefined, null];
+  [asked, sends, refuses, started, made, judged, admission, files, copies] = [[], [], {}, [], 0, undefined, null, {}, null];
   const installPath = join(home, "plugin");
   mkdirSync(join(installPath, "bin"), { recursive: true });
   writeFileSync(join(installPath, "bin", "frame"), "", { mode: 0o755 });
@@ -90,11 +96,12 @@ beforeEach(() => {
         }
         if (command === "make") {
           const answer = await (sends.shift() ?? fine)();
-          for (let n = 1; n <= made; n++) writeFileSync(work(name, "versions", `v${n}.png`), PNG);
+          for (let n = 1; n <= made; n++) writeFileSync(work(name, "versions", `v${n}.png`), files[n] ?? PNG);
           return answer;
         }
-        if (command === "show") return { ok: true, text: JSON.stringify({ format: 1, ok: true, versions: Array.from({ length: made }, (_, i) => ({ id: `v${i + 1}`, file: `frame-work/${name}/versions/v${i + 1}.png`, sha, waiting_for_viewer: true })) }), reason: "" };
-        if (command === "brief") return { ok: true, text: `You are checking pictures.\n${Array.from({ length: made }, (_, i) => `v${i + 1}: ${work(name, "versions", `v${i + 1}.png`)}\n`).join("")}m1: One red mug`, reason: "" };
+        if (command === "show") return { ok: true, text: JSON.stringify({ format: 1, ok: true, versions: Array.from({ length: made }, (_, i) => ({ id: `v${i + 1}`, file: `frame-work/${name}/versions/v${i + 1}.png`, sha: shaOf(files[i + 1] ?? PNG), waiting_for_viewer: true })) }), reason: "" };
+        if (command === "brief" && copies !== null) return { ok: true, text: JSON.stringify({ format: 1, ok: true, name, step: "still", text: "v1: picture 1 of 2\nm1: One red mug", versions: copies() }), reason: "" };
+        if (command === "brief") return { ok: true, text: `You are checking pictures.\n${Array.from({ length: made }, (_, i) => `v${i + 1}: ${work(name, "versions", `v${i + 1}.png`)}\n    Part of v${i + 1} was replaced.\n`).join("")}m1: One red mug\n{"v1": {"m1": ["yes, no or unsure", "what you saw"]}}`, reason: "" };
         if (command === "judge") judged = JSON.parse(readFileSync(args[2] as string, "utf8"));
         return { ok: true, text: "ok      done", reason: "" };
       },
@@ -229,20 +236,20 @@ describe("the press that makes", () => {
     expect((await press(id, { parts: ["One blue mug", ...ORDER.parts.slice(1, 3), ""] })).status).toBe(202);
     await viewed();
     const v = await until(id, "done");
-    expect(v).toMatchObject({ item: "made:photo:one-red-mug-wooden", made: 2, may_count: true, can_make: false, message: null, look_message: null, order: { shape: "3:2", count: 2, maker: "grok", quality: null } });
-    expect(commands()).toEqual(["makers", "new", "agree", "make", "make", "show", "brief", "judge"]);
+    expect(v).toMatchObject({ item: "made:photo:one-red-mug-on-a-wooden-table-no-writing", made: 2, may_count: true, can_make: false, message: null, look_message: null, order: { shape: "3:2", count: 2, maker: "grok", quality: null } });
+    expect(commands()).toEqual(["makers", "new", "agree", "make", "make", "brief", "show", "judge"]);
     const make = asked[3] as string[];
-    expect(make).toEqual(["make", "one-red-mug-wooden", "--json", "--maker", "grok", "--count", "1", "--words", "Yes, 2 with grok. Pressed in Studio."]);
+    expect(make).toEqual(["make", "one-red-mug-on-a-wooden-table-no-writing", "--json", "--maker", "grok", "--count", "1", "--words", "Yes, 2 with grok. Pressed in Studio."]);
     // The sentence is the prompt, its parts are the list, and what the owner changed is theirs.
-    expect(readFileSync(work("one-red-mug-wooden", "prompt-still.txt"), "utf8")).toBe("One blue mug on a wooden table in soft morning light from a window. It is a photograph taken at eye level.\n");
-    expect(JSON.parse(readFileSync(work("one-red-mug-wooden", "request.json"), "utf8"))).toEqual({
+    expect(readFileSync(work("one-red-mug-on-a-wooden-table-no-writing", "prompt-still.txt"), "utf8")).toBe("One blue mug on a wooden table in soft morning light from a window. It is a photograph taken at eye level.\n");
+    expect(JSON.parse(readFileSync(work("one-red-mug-on-a-wooden-table-no-writing", "request.json"), "utf8"))).toEqual({
       kind: "photo", words: IDEA, moves: [], shape: "3:2", use: "looking at on a screen", style: PLAN.style.text, never: ["writing or letters"],
       must: ["One blue mug", "a wooden table", "soft morning light from a window"], assumed: ["soft morning light from a window", PLAN.style.text, "It is for looking at on a screen"],
     });
     expect(judged).toEqual({ v1: ANSWER, v2: ANSWER });
     expect(["frame_make_pressed", "frame_make_ended"].flatMap((kind) => events(env.store, kind)).map((e) => e.payload)).toEqual([
       { item: id, shape: "3:2", count: 2, maker: "grok", quality: null },
-      { item: id, name: "one-red-mug-wooden", status: "done", asked: 2, made: 2, may_count: true },
+      { item: id, name: "one-red-mug-on-a-wooden-table-no-writing", status: "done", asked: 2, made: 2, may_count: true },
     ]);
   });
 
@@ -268,6 +275,74 @@ describe("the press that makes", () => {
     started[2]?.end("completed");
     expect((await until(id, "done")).look_message).toBeNull();
     expect(commands().filter((c) => c === "make")).toHaveLength(2);
+  });
+
+  it("has the others looked at when one picture is too large, and starts no session when all are", async () => {
+    const id = await planned();
+    files = { 1: HUGE };
+    await press(id);
+    await vi.waitFor(() => expect(started).toHaveLength(2));
+    const { params } = started[1] as (typeof started)[0];
+    expect(params.pictures).toHaveLength(1);
+    expect(params.prompt).toContain("You are checking pictures.\nv2: picture 1 of this message\n    Part of v2 was replaced.\nm1: One red mug\n{\"v2\": {");
+    expect(params.prompt).not.toContain("v1");
+    await expect(tool(FRAME_SEEN_TOOL, { answer: JSON.stringify({ v1: ANSWER, v2: ANSWER }) }, 101)).rejects.toThrow("answer for v2, and nothing else");
+    await viewed({ v2: ANSWER });
+    expect((await until(id, "done")).look_message).toBeNull();
+    expect(judged).toEqual({ v2: ANSWER });
+    files = { 1: HUGE, 2: HUGE };
+    writeFileSync(work("one-red-mug-on-a-wooden-table-no-writing", "versions", "v2.png"), HUGE);
+    await call("POST", "/frame/making/:id/look", { id });
+    await vi.waitFor(async () => expect((await view(id)).look_message).toBe("the pictures are too large for it"));
+    expect(started).toHaveLength(2);
+  });
+
+  it("gives the viewer Frame's own words and copies where Frame makes them, and checks the real files", async () => {
+    const id = await planned();
+    const name = "one-red-mug-on-a-wooden-table-no-writing";
+    const copy = Buffer.concat([PNG, Buffer.from("copy")]);
+    const file = (f: string) => `frame-work/${name}/versions/${f}`;
+    files = { 1: HUGE };
+    const first = { id: "v1", file: file("v1.png"), sha: shaOf(HUGE), view: file("v1-view.png"), scale: 0.5 };
+    let given: object[] = [];
+    copies = () => (writeFileSync(work(name, "versions", "v1-view.png"), copy), given);
+    const second = { id: "v2", file: file("v2.png"), sha: shaOf(PNG), view: file("v2.png"), scale: 1 };
+    given = [first, second];
+    await press(id);
+    await vi.waitFor(() => expect(started).toHaveLength(2));
+    const { params } = started[1] as (typeof started)[0];
+    expect(params.pictures?.map((p) => p.data)).toEqual([copy, PNG].map((b) => b.toString("base64")));
+    expect(params.prompt?.startsWith("v1: picture 1 of 2\nm1: One red mug\n\n")).toBe(true);
+    await viewed();
+    await until(id, "done");
+    expect([judged, commands().includes("show")]).toEqual([{ v1: ANSWER, v2: ANSWER }, false]);
+    // A copy outside the thing's own folder, one that is a link, and a real file that isn't the one listed.
+    symlinkSync(work(name, "versions", "v2.png"), work(name, "versions", "link.png"));
+    for (const [wrong, why] of [[{ view: "frame-work/other/v1-view.png" }, "outside its own folder"], [{ view: file("link.png") }, "it is a link"], [{ sha: "0".repeat(64) }, "isn't the file Frame listed"], [{ view: 7 }, "can't be read"]] as const) {
+      given = [{ ...first, ...wrong }, second];
+      await call("POST", "/frame/making/:id/look", { id });
+      await vi.waitFor(async () => expect((await view(id)).look_message).toContain(why));
+    }
+    expect(started).toHaveLength(2);
+  });
+
+  it("names it in the owner's words, cut at a word, with a number when the name is taken", async () => {
+    const names: string[] = [];
+    for (const idea of ["One red mug on a wooden table", "One red mug on a wooden table", "A small café in the rain at night with an old man by the window", "日本の城"]) {
+      const id = Number(env.store.prepare("INSERT INTO frame_makes (idea, status, plan_json, started_at, changed_at) SELECT ?, 'planned', ?, started_at, changed_at FROM (SELECT '2027-01-01' AS started_at, '2027-01-01' AS changed_at)").run(idea, JSON.stringify(readPlan(PLAN, IDEA))).lastInsertRowid);
+      refuses.agree = "stop here";
+      await press(id);
+      names.push(String((await until(id, "failed")).item).replace("made:photo:", ""));
+    }
+    expect(names).toEqual(["one-red-mug-on-a-wooden-table", "one-red-mug-on-a-wooden-table-2", "a-small-cafe-in-the-rain-at-night-with-an-old", "picture"]);
+  });
+
+  it("leaves a record of its end also when something breaks that nobody foresaw", async () => {
+    const id = await planned();
+    sends = [() => Promise.reject(new Error("the disk went away"))];
+    await press(id);
+    expect(await until(id, "failed")).toMatchObject({ message: "the disk went away", may_count: true, can_make: false });
+    expect(events(env.store, "frame_make_ended").map((e) => e.payload)).toEqual([{ item: id, name: "one-red-mug-on-a-wooden-table-no-writing", status: "failed", asked: 2, made: 0, may_count: true }]);
   });
 
   it("sends once for two presses, and never again after it", async () => {
@@ -356,6 +431,8 @@ describe("the press that makes", () => {
     for (const body of [{ quality: "" }, { shape: "" }, { count: 5 }, { count: 0 }, { parts: [] }, { never: ["a", "b"] }, { maker: "--help" }, { more: 1 }]) expect(said(await press(id, body))).toEqual([400, "invalid_body"]);
     expect(said(await press(id, { parts: ["One red mug", "", "", ""] }))).toEqual([400, "too_little"]);
     expect(said(await press(id, { style: "x".repeat(201) }))).toEqual([400, "invalid_part"]);
+    // What is sent is what was on the screen, so an emptied style isn't filled in again here.
+    for (const style of ["", " . "]) expect(said(await press(id, { style }))).toEqual([400, "no_style"]);
     expect(said(await press(99))).toEqual([404, "making_not_found"]);
     expect(asked).toEqual([]);
   });
@@ -381,6 +458,7 @@ describe("a kernel that stopped", () => {
     recoverFrameMakes(env.store, env.now());
     expect(await view(id)).toMatchObject({ status: "lost", may_count: true, can_make: false, made: 0, message: "Studio was stopped while this was under way, so nothing more came of it" });
     expect(openMaking(env.store)).toBeNull();
+    expect(events(env.store, "frame_make_ended").map((e) => e.payload)).toMatchObject([{ item: id, status: "lost", asked: 2, may_count: true }]);
   });
 
   it("can press again when it stopped before anything was asked", async () => {

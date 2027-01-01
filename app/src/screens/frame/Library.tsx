@@ -15,7 +15,7 @@ import { replyFailed } from "../schedules/model";
 import { Glyph } from "./glyphs";
 import { NameDialog } from "./NameDialog";
 import { TAKEN } from "./NameProject";
-import { Tile, count } from "./Tile";
+import { Tile, count, titleOfItem } from "./Tile";
 import { FRAME_HASH, nameHash } from "./useHash";
 
 const KINDS = [
@@ -70,7 +70,7 @@ export function Library({ api, pollMs, view, setView }: { readonly api: StudioBr
   const isIn = (item: FrameItem, what: Shown): boolean => what === "all" || (typeof what === "number" ? item.folder === what : item.kind === what);
   const list = items
     .filter((i) => isIn(i, here))
-    .sort((a, b) => (byName ? 0 : (b.at ?? "").localeCompare(a.at ?? "")) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+    .sort((a, b) => (byName ? 0 : (b.at ?? "").localeCompare(a.at ?? "")) || titleOfItem(a).localeCompare(titleOfItem(b)) || a.id.localeCompare(b.id));
 
   const done = (): void => {
     setAsking(null);

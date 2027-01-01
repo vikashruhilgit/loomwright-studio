@@ -388,8 +388,9 @@ button.frame-tile-art:hover {
 .frame-tile-art strong {
   overflow: hidden;
   font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 .frame-tile-art small {
   color: var(--ink-secondary);
@@ -579,9 +580,10 @@ button.frame-tile-art:hover {
 }
 .frame-strip button > span:not(.frame-spot) {
   position: absolute;
-  left: 5px;
-  bottom: 5px;
-  padding: 1px 7px;
+  left: 4px;
+  bottom: 4px;
+  padding: 1px 5px;
+  white-space: nowrap;
   border-radius: 6px;
   background: color-mix(in srgb, black 72%, transparent);
   color: white;
@@ -742,8 +744,19 @@ button.frame-tile-art:hover {
   cursor: text;
   transition: background 0.18s;
 }
-.frame-say [role="textbox"]:empty::before {
-  content: "…";
+.frame-say [data-gone]:not(:focus) {
+  display: none;
+}
+.frame-say::first-letter {
+  text-transform: uppercase;
+}
+.frame-undo {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: white;
+  font: inherit;
+  text-decoration: underline;
 }
 .frame-say [role="textbox"]:hover {
   background: color-mix(in srgb, white 16%, transparent);

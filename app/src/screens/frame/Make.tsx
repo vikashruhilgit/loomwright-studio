@@ -23,8 +23,12 @@ const COUNTS = [1, 2, 4];
 const pictures = (n: number): string => `${n} ${n === 1 ? "picture" : "pictures"}`;
 export const busy = (m: Pick<FrameMaking, "status">): boolean => m.status === "planning" || m.status === "making" || m.status === "looking";
 
-/** One part of the sentence, typed over in place. What is in it on the screen is its own: React only sets it once. */
-function Part({ text, guess, off, onText }: { readonly text: string; readonly guess: boolean; readonly off: boolean; readonly onText: (text: string) => void }) {
+/** Nothing left that could be said: the kernel drops the marks at the end too. */
+const isGone = (text: string | undefined): boolean => (text ?? "").replace(/[\s.,;:]+$/, "") === "";
+
+/** One part of the sentence, typed over in place. What is in it on the screen is its own: React only sets it once. An emptied one
+ *  leaves the sentence, or comes back as it was where the sentence can't do without it (`needed`). */
+function Part({ text, now, guess, off, needed = false, onText }: { readonly text: string; readonly now: string; readonly guess: boolean; readonly off: boolean; readonly needed?: boolean; readonly onText: (text: string) => void }) {
   const [first] = useState(text);
   return (
     <span
@@ -33,6 +37,12 @@ function Part({ text, guess, off, onText }: { readonly text: string; readonly gu
       suppressContentEditableWarning
       role={off ? undefined : "textbox"}
       aria-label={off ? undefined : `Change: ${first}`}
+      data-gone={isGone(now) ? "true" : undefined}
+      onBlur={(event) => {
+        if (!needed || off || !isGone(event.currentTarget.textContent ?? "")) return;
+        event.currentTarget.textContent = first;
+        onText(first);
+      }}
       onInput={(event) => onText(event.currentTarget.textContent ?? "")}
       onKeyDown={(event) => {
         if (event.key !== "Enter") return;
@@ -53,20 +63,23 @@ interface Words {
 const wordsOf = (p: FramePlan): Words => ({ parts: p.parts.map((x) => x.text), style: p.style.text, never: p.never.map((x) => x.text) });
 const swap = (list: readonly string[], i: number, text: string): readonly string[] => list.map((t, j) => (j === i ? text : t));
 
+/** What joins a part that is still there to the one before it. */
+const joined = (list: readonly string[], i: number, first: string, next: string): string => (isGone(list[i]) ? "" : list.slice(0, i).every(isGone) ? first : next);
+
 function Sentence({ plan, off, words, onWords }: { readonly plan: FramePlan; readonly off: boolean; readonly words: Words; readonly onWords: (next: Words) => void }) {
   return (
     <div className="frame-say" data-testid="frame-sentence">
       {plan.parts.map((p, i) => (
         <span key={i} className="frame-joined">
-          {i === 0 || words.parts[i]?.trim() === "" ? "" : p.before}
-          <Part text={p.text} guess={!p.given} off={off} onText={(text) => onWords({ ...words, parts: swap(words.parts, i, text) })} />
+          {joined(words.parts, i, "", p.before)}
+          <Part text={p.text} now={words.parts[i] ?? ""} guess={!p.given} off={off} onText={(text) => onWords({ ...words, parts: swap(words.parts, i, text) })} />
         </span>
       ))}
-      . It is <Part text={plan.style.text} guess={!plan.style.given} off={off} onText={(style) => onWords({ ...words, style })} />
+      . It is <Part needed text={plan.style.text} now={words.style} guess={!plan.style.given} off={off} onText={(style) => onWords({ ...words, style })} />
       {plan.never.map((p, i) => (
         <span key={i} className="frame-joined">
-          {i === 0 ? ", with no " : ", and no "}
-          <Part text={p.text} guess={!p.given} off={off} onText={(text) => onWords({ ...words, never: swap(words.never, i, text) })} />
+          {joined(words.never, i, ", with no ", ", and no ")}
+          <Part text={p.text} now={words.never[i] ?? ""} guess={!p.given} off={off} onText={(text) => onWords({ ...words, never: swap(words.never, i, text) })} />
         </span>
       ))}
       .
@@ -98,6 +111,9 @@ function Check({ api, making, plan, onPressed }: { readonly api: StudioBridge; r
   const makers = read.lastOk?.makers ?? [];
   const before = making.order;
   const [words, setWords] = useState(() => wordsOf(plan));
+  /** Drawn afresh when it is put back: a part keeps its own text. */
+  const [round, setRound] = useState(0);
+  const gone = [...words.parts, ...words.never].some(isGone);
   const [picked, setPicked] = useState<string | null>(before?.maker ?? null);
   const maker: FrameMaker | undefined = makers.find((m) => m.id === picked) ?? makers.find((m) => m.ready) ?? makers[0];
   const [wanted, setShape] = useState(before?.shape ?? "3:2");
@@ -120,8 +136,22 @@ function Check({ api, making, plan, onPressed }: { readonly api: StudioBridge; r
   };
   return (
     <>
-      <Sentence plan={plan} off={false} words={words} onWords={setWords} />
-      <p className="frame-hint">Click any part to change it. The paler parts were filled in for you. Every picture is checked against all of it.{making.tokens === null ? "" : ` Reading your idea used ${countText(making.tokens)} tokens.`}</p>
+      <Sentence key={round} plan={plan} off={false} words={words} onWords={setWords} />
+      <p className="frame-hint">
+        Click any part to change it. The paler parts were filled in for you. Every picture is checked against all of it.{making.tokens === null ? "" : ` Reading your idea used ${countText(making.tokens)} tokens.`}{" "}
+        {gone ? (
+          <button
+            type="button"
+            className="frame-undo"
+            onClick={() => {
+              setWords(wordsOf(plan));
+              setRound(round + 1);
+            }}
+          >
+            Put back how it was
+          </button>
+        ) : null}
+      </p>
       {making.message === null ? null : (
         <p className="frame-told" role="status" data-testid="frame-told">
           Nothing was made: {making.message}. Nothing was sent, so you can press it again.
@@ -150,7 +180,7 @@ function Check({ api, making, plan, onPressed }: { readonly api: StudioBridge; r
               <Choices label="Quality" all={maker.quality} chosen={quality} onChoose={setFine} name={(q) => q} />
             )}
             <Choices label="How many to choose from" all={COUNTS} chosen={number} onChoose={setNumber} name={String} draw={(n) => Array.from({ length: n }, (_, i) => <b key={i} style={{ width: 7, height: 16 }} />)} />
-            <button type="button" className="frame-go" disabled={!maker.ready || sending} onClick={() => void press(maker)}>
+            <button type="button" className="frame-go" disabled={!maker.ready || sending || isGone(words.style)} onClick={() => void press(maker)}>
               {`Make ${pictures(number)}`}
             </button>
           </div>

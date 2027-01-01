@@ -1315,7 +1315,7 @@ export interface FrameVersion {
   /** Everything wrong with it, in words. An approval names them all. */
   readonly faults: readonly string[];
   /** Why it can't be approved. Null: it can. */
-  readonly blocked: "rejected" | "changed" | "viewer" | "list" | "closed" | "clip" | null;
+  readonly blocked: "rejected" | "changed" | "viewer" | "too_large" | "wrong_kind" | "list" | "closed" | "clip" | null;
 }
 
 export interface FrameThing {

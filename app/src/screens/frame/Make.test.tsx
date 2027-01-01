@@ -105,6 +105,34 @@ describe("before a still", () => {
     expect(pressed().map((r) => [r.req.params, r.req.body])).toEqual([[{ id: "4" }, { parts: ["One red mug", "a wooden table", "no steam at all"], style: "a close photograph", never: ["writing"], shape: "1:1", count: 4, maker: "grok", quality: null }]]);
   });
 
+  it("sends the sentence on the screen after a part is emptied, and no other", async () => {
+    open(making);
+    fake.route("POST /frame/making/:id/make", () => ok(making({ status: "making", order: ORDER, can_make: false })));
+    const empty = (name: string) => {
+      const part = screen.getByRole("textbox", { name: `Change: ${name}` });
+      part.textContent = "";
+      fireEvent.input(part);
+      return part;
+    };
+    const button = await makeIt(4);
+    const said = () => screen.getByTestId("frame-sentence").textContent;
+    empty("writing");
+    empty("One red mug");
+    expect(said()).toBe("a wooden table, with steam. It is a close photograph.");
+    // It has to say what kind of picture it is, so that one comes back on the screen before anything can be pressed.
+    const style = empty("a close photograph");
+    expect(button.disabled).toBe(true);
+    fireEvent.blur(style);
+    expect([said(), button.disabled]).toEqual(["a wooden table, with steam. It is a close photograph.", false]);
+    fireEvent.click(screen.getByRole("button", { name: "Put back how it was" }));
+    expect(said()).toBe("One red mug on a wooden table, with steam. It is a close photograph, with no writing.");
+    expect(screen.queryByRole("button", { name: "Put back how it was" })).toBeNull();
+    empty("writing");
+    fireEvent.click(button);
+    await waitFor(() => expect(pressed()).toHaveLength(1));
+    expect(pressed()[0]?.req.body).toMatchObject({ parts: ["One red mug", "a wooden table", "steam"], style: "a close photograph", never: [""] });
+  });
+
   it("says why nothing was sent, and can be pressed again", async () => {
     open(() => making({ order: ORDER, status: "failed", message: "Frame can’t use this list" }));
     expect((await screen.findByTestId("frame-told")).textContent).toContain("Nothing was sent, so you can press it again.");

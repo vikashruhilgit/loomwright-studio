@@ -17,10 +17,12 @@
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../features/contribution.js";
 import { NO_REF, appendEvent } from "../loop/internal.js";
 import type { Store } from "../store/store.js";
-import { SHARED_DIR, answerOf, isObject } from "./frame-ask.js";
+import { FIRST_COPYING_VERSION, SHARED_DIR, answerOf, isObject } from "./frame-ask.js";
 import type { FrameDesk } from "./frame-ask.js";
 import { readPicture } from "./frame-pictures.js";
-import { makingOf } from "./frame-make.js";
+import { isNewerRelease } from "../loomwright/update-state.js";
+import { forViewer, makingOf } from "./frame-make.js";
+import type { FrameUnfit } from "./frame-make.js";
 import type { PictureShelf } from "./frame-pictures.js";
 
 /** What Frame keeps as the owner's words. Constants: the press is the yes. */
@@ -33,7 +35,7 @@ const TYPES = ["photo", "gif", "clip"] as const;
 type ThingType = (typeof TYPES)[number];
 
 /** Why a version can't be approved here, or null when it can. */
-export type FrameBlocked = "rejected" | "changed" | "viewer" | "list" | "closed" | "clip";
+export type FrameBlocked = "rejected" | "changed" | "viewer" | "list" | "closed" | "clip" | FrameUnfit;
 
 export interface FrameVersion {
   readonly id: string;
@@ -145,6 +147,28 @@ export function readThing(answer: Readonly<Record<string, unknown>>, item: strin
 }
 
 export function createFrameThingRoutes(desk: FrameDesk, shelf: PictureShelf): readonly ContributedRoute[] {
+  /** Whether a picture can be looked at, by its fingerprint: the same bytes are never read twice for it. */
+  const fits = new Map<string, FrameUnfit | null>();
+  /** A viewer this page asks can't look at every picture. Such a one waits for nothing that the owner could press. */
+  async function fitting<V extends Pick<FrameThingView, "versions">>(view: V, making: FrameThingView["making"], version: string): Promise<V> {
+    // A newer Frame makes a copy of its own for a viewer, so nothing is too large.
+    if (making === null || version === FIRST_COPYING_VERSION || isNewerRelease(FIRST_COPYING_VERSION, version)) return view;
+    const versions = await Promise.all(
+      view.versions.map(async (v): Promise<FrameVersion> => {
+        const listed = v.blocked === "viewer" && v.picture !== null ? shelf.get(v.picture) : undefined;
+        if (listed === undefined) return v;
+        if (!fits.has(v.sha)) {
+          const got = await forViewer(desk, listed);
+          if (typeof got === "object" && "why" in got) return v;
+          if (fits.size > 500) fits.clear();
+          fits.set(v.sha, typeof got === "string" ? got : null);
+        }
+        return { ...v, blocked: fits.get(v.sha) ?? v.blocked };
+      }),
+    );
+    return { ...view, versions };
+  }
+
   /** What Frame says about it now. */
   async function look(store: Store, item: unknown): Promise<{ readonly view: FrameThingView; readonly at: Place; readonly program: string } | ContributedRouteResponse> {
     const at = placeOf(store, item);
@@ -156,7 +180,8 @@ export function createFrameThingRoutes(desk: FrameDesk, shelf: PictureShelf): re
     const why = typeof answer === "string" ? (r.ok ? answer : r.reason) : answer.ok === true ? null : text(answer.error, 300) || r.reason;
     if (why !== null || typeof answer === "string") return refused(409, "frame_unavailable", `Frame can't show it: ${why}`);
     const view = readThing(answer, item as string, at, shelf, (version, sha) => pressedHere(store, item as string, version, sha));
-    return typeof view === "string" ? refused(409, "frame_unavailable", `Frame can't show it: ${view}`) : { view: { ...view, making: at.project === null && at.type === "photo" ? makingOf(store, at.name) : null }, at, program: ask.program };
+    const making = at.project === null && at.type === "photo" ? makingOf(store, at.name) : null;
+    return typeof view === "string" ? refused(409, "frame_unavailable", `Frame can't show it: ${view}`) : { view: { ...(await fitting(view, making, ask.version)), making }, at, program: ask.program };
   }
 
   /** The newest word on that very picture is the owner's press, not Frame's no. */

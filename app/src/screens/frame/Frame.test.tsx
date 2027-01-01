@@ -175,9 +175,9 @@ describe("the Library", () => {
 
   it("shows everything, one kind or one folder, with how many, newest first or by name", async () => {
     openLibrary(() => shelf());
-    await waitFor(() => expect(names()).toEqual(["mug", "Red umbrella", "cat"]));
+    await waitFor(() => expect(names()).toEqual(["Mug", "Red umbrella", "Cat"]));
     fireEvent.change(screen.getByLabelText("Sort"), { target: { value: "name" } });
-    expect(names()).toEqual(["cat", "mug", "Red umbrella"]);
+    expect(names()).toEqual(["Cat", "Mug", "Red umbrella"]);
     const nav = within(screen.getByRole("navigation", { name: "What to show" }));
     expect(nav.getAllByRole("button").map((b) => b.textContent)).toEqual(["Everything3", "Stills1", "Moving1", "Reels0", "Films1", "Series0", "Blog1", "Shop0"]);
     fireEvent.click(nav.getByRole("button", { name: /^Films/ }));
@@ -185,7 +185,7 @@ describe("the Library", () => {
     fireEvent.click(nav.getByRole("button", { name: /^Reels/ }));
     expect(screen.getByTestId("frame-library-empty").textContent).toBe("No reels yet.");
     fireEvent.click(nav.getByRole("button", { name: /^Blog/ }));
-    expect(names()).toEqual(["mug"]);
+    expect(names()).toEqual(["Mug"]);
     fireEvent.click(nav.getByRole("button", { name: /^Shop/ }));
     expect(screen.getByTestId("frame-library-empty").textContent).toContain("Nothing in this folder yet");
   });
@@ -204,17 +204,17 @@ describe("the Library", () => {
     fireEvent.dragOver(screen.getByRole("button", { name: /^Shop/ }), { dataTransfer });
     fireEvent.drop(screen.getByRole("button", { name: /^Shop/ }), { dataTransfer });
     await waitFor(() => expect(sent()).toEqual([{ item: "made:photo:mug", folder: 2 }]));
-    fireEvent.change(screen.getByLabelText("Folder for cat"), { target: { value: "1" } });
+    fireEvent.change(screen.getByLabelText("Folder for Cat"), { target: { value: "1" } });
     await waitFor(() => expect(sent()).toHaveLength(2));
-    await waitFor(() => expect(screen.getByLabelText<HTMLSelectElement>("Folder for mug").disabled).toBe(false));
-    fireEvent.change(screen.getByLabelText("Folder for mug"), { target: { value: "" } });
+    await waitFor(() => expect(screen.getByLabelText<HTMLSelectElement>("Folder for Mug").disabled).toBe(false));
+    fireEvent.change(screen.getByLabelText("Folder for Mug"), { target: { value: "" } });
     await waitFor(() => expect(sent().slice(1)).toEqual([{ item: "made:gif:cat", folder: 1 }, { item: "made:photo:mug", folder: null }]));
   });
 
   it("says when moving something is refused", async () => {
     const fake = openLibrary(() => shelf());
     fake.route("PUT /frame/library/place", () => said(404, "item_not_found"));
-    fireEvent.change(await screen.findByLabelText("Folder for cat"), { target: { value: "1" } });
+    fireEvent.change(await screen.findByLabelText("Folder for Cat"), { target: { value: "1" } });
     expect((await screen.findByTestId("frame-library-problem")).textContent).toContain("where it was");
   });
 
@@ -231,7 +231,7 @@ describe("the Library", () => {
       return ok({ id: 1, name: "Blog" });
     });
     await waitFor(() => expect(names()).toHaveLength(3));
-    expect(screen.queryByLabelText("Folder for mug")).toBeNull();
+    expect(screen.queryByLabelText("Folder for Mug")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "New folder" }));
     fireEvent.change(screen.getByLabelText("Name of the folder"), { target: { value: "Blog" } });
     fireEvent.click(screen.getByRole("button", { name: "Make folder" }));

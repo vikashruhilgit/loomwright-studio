@@ -16,6 +16,8 @@ export const FRAME_HOME = "Frame";
 export const SHARED_DIR = "Everything else";
 /** The first Frame that answers `status --json` and `show --json`, and takes `--sha` with an approval. */
 export const FIRST_LISTING_VERSION = "0.5.0";
+/** The first Frame that gives a viewer a copy it can open, however large the picture (`brief --json`). */
+export const FIRST_COPYING_VERSION = "0.7.0";
 /** The form of its answers this file knows. */
 export const ANSWER_FORMAT = 1;
 const TIMEOUT_MS = 15_000;
