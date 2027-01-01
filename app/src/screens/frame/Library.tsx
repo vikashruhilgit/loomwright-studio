@@ -114,7 +114,8 @@ export function Library({ api, pollMs, view, setView }: { readonly api: StudioBr
     onDrop: (event: DragEvent) => {
       event.preventDefault();
       setOver(null);
-      void together.move(dragged.filter((i) => i.folder !== id), id);
+      // What is there already goes along, so all that was dropped leaves the selection together.
+      if (dragged.some((i) => i.folder !== id)) void together.move(dragged, id);
       setDragged([]);
     },
   });

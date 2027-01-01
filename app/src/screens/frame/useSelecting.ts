@@ -9,6 +9,8 @@ export interface Selecting {
   toggle(id: string, range?: boolean): void;
   /** Selects these and nothing else. */
   only(ids: readonly string[]): void;
+  /** Takes these out, and leaves the rest as it is by then. */
+  drop(ids: ReadonlySet<string>): void;
 }
 
 const isTyping = (target: EventTarget | null): boolean => target instanceof HTMLElement && target.closest("input:not([type=checkbox]), textarea, [contenteditable]") !== null;
@@ -22,6 +24,7 @@ export function useSelecting(shown: readonly string[]): Selecting {
     last.current = null;
     setChosen(new Set(next));
   };
+  const drop = (out: ReadonlySet<string>): void => setChosen((was) => new Set([...was].filter((id) => !out.has(id))));
   const toggle = (id: string, range = false): void => {
     const from = range && last.current !== null ? shown.indexOf(last.current) : -1;
     const to = shown.indexOf(id);
@@ -48,5 +51,5 @@ export function useSelecting(shown: readonly string[]): Selecting {
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, []);
-  return { ids, on, toggle, only };
+  return { ids, on, toggle, only, drop };
 }

@@ -62,8 +62,9 @@ export function useTogether(api: StudioBridge, selecting: Selecting, reload: () 
     }
     const names = new Map(items.map((i) => [i.id, titleOfItem(i)]));
     if (failed.length > 0) setLeft({ did, of: items.length, things: failed.map((f) => ({ name: names.get(f.item) ?? f.item, why: f.message })) });
-    // One thing moved by its own list leaves the selection as it was.
-    if (items.some((i) => selecting.ids.has(i.id))) selecting.only([...failed.map((f) => f.item), ...rest.map((i) => i.id)]);
+    // Only what was done leaves the selection: one thing moved by its own list leaves the others selected.
+    const not = new Set([...failed.map((f) => f.item), ...rest.map((i) => i.id)]);
+    selecting.drop(new Set(items.map((i) => i.id).filter((id) => !not.has(id))));
     setBusy(null);
     reload();
   };

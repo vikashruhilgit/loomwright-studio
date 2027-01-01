@@ -146,6 +146,13 @@ describe("moving", () => {
     await waitFor(() => expect(fake.requestsTo("PUT /frame/library/place").map((r) => r.req.body)).toEqual([{ items: [CAT.id], folder: 9 }]));
   });
 
+  it("leaves the others selected when one of them is moved by its own list", async () => {
+    await open();
+    for (const name of ["Paper boat", "Cat", "Mug"]) fireEvent.click(check(name));
+    fireEvent.change(screen.getByLabelText("Folder for Mug"), { target: { value: "2" } });
+    await waitFor(() => expect(chosen()).toEqual(["Paper boat", "Cat"]));
+  });
+
   it("drags everything selected with one of them, and another thing alone", async () => {
     const fake = await open();
     const words: string[] = [];
@@ -163,9 +170,14 @@ describe("moving", () => {
     await waitFor(() => expect(screen.getByLabelText<HTMLSelectElement>("Folder for Paper boat").disabled).toBe(false));
     expect(chosen()).toEqual(["Cat", "Mug"]);
     fireEvent.click(check("Paper boat"));
-    // The mug is there already.
+    // The mug is there already, which the kernel takes as moved: all three leave the selection.
     drag("Cat");
-    await waitFor(() => expect(sent()).toEqual([[BOAT.id], [BOAT.id, CAT.id]]));
+    await waitFor(() => expect(sent()).toEqual([[BOAT.id], [BOAT.id, CAT.id, MUG.id]]));
+    await waitFor(() => expect(chosen()).toEqual([]));
+    // Nothing is asked when it is all there.
+    drag("Mug");
+    await new Promise((go) => setTimeout(go, 30));
+    expect(sent()).toHaveLength(2);
   });
 });
 
