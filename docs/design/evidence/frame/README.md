@@ -1,6 +1,6 @@
 # Frame in Studio: the plan
 
-**The owner chose start screen 1 on 2027-01-01 (D338), and the first pull request builds it. The Library and naming a project were drawn the same day and wait for their yes.** The page is [`frame.html`](../../mockups/frame.html). Its projects are made up. Six of its pictures (the balloon, the boat, the street, Mira twice and Tomas) were made with Grok on 2027-01-01, with the owner's yes, through Frame's sending command. The others were drawn on a Mac by a small 3D program and are still to be replaced. Most of the pictures of the drawings below were taken before that.
+**The owner chose start screen 1 on 2027-01-01 (D338), and the first pull request builds it. The Library and naming a project were drawn the same day. The owner approved them ("I'm good with the design"), and the second pull request builds them (D339). Choosing a shape and a quality was drawn after that. The owner turned the first drawing down, and the second waits for their yes.** The page is [`frame.html`](../../mockups/frame.html). Its projects are made up. Six of its pictures (the balloon, the boat, the street, Mira twice and Tomas) were made with Grok on 2027-01-01, with the owner's yes, through Frame's sending command. The others were drawn on a Mac by a small 3D program and are still to be replaced. Most of the pictures of the drawings below were taken before that.
 
 ## What the owner asked for
 
@@ -28,17 +28,46 @@ The owner, by voice: a library to see everything and arrange it in folders, and 
 - **A still, a moving picture or a reel needs no project.** It goes into the Library as soon as it is made.
 - **[A film or a series is named first](name-a-film.webp).** A name that is taken is refused. Its characters, places, pictures, clips and sound stay in a folder of its own. Something from another project gets in only when the owner copies it.
 
+As built: [the Library](built-library.webp), [in the dark](built-library-dark.webp), [naming a film](built-name.webp). What is different from the drawing:
+
+- Each thing shows its kind, not its picture, and nothing opens. Studio can't show a file from `~/Frame` yet.
+- Each thing has its own list of the folders, so nobody has to drag.
+- What was made is listed once Frame 0.5.0 is installed. Until then the Library shows the folders and the named films and series, and says why.
+- Copying something from one film to another isn't built, so the page doesn't mention it.
+
 | Studio's job | Frame's job |
 |---|---|
 | The Library, folders, names and order. One folder on disk for each film or series, and starting Frame inside it | Making, checking, fixing and recording approvals, inside the folder it was started in |
 
 Tried on 2027-01-01 with Frame's own code: two films with the same name, each with a poster of the same name, in two folders. Each folder held only its own files. In one folder they could collide, since Frame keeps places and cameras (`previz/`) under names without the film's.
 
+## Shape and quality
+
+The owner, by voice: a choice of quality and of shape for a still, a moving picture, a reel, a film and a series, showing only what the chosen AI really offers. The first drawing was a box with rows of buttons, and the owner turned it down as plain and dated. In the second there is no box: the frames hang in the shape and number chosen, the idea is a sentence whose parts can be changed, and the choices are one row below. Drawn, not built: [before a still](before-a-still.webp), [before a clip](before-a-clip.webp), [naming a film](name-shape-quality.webp).
+
+- **Only what the AI offers is shown.** Studio asks Frame (`frame makers --json`), which lists it for each job under `can`. A size or shape the AI can't make, such as full HD, is never shown or mentioned.
+
+| `quality` in Frame's answer (0.6.0, not merged) | What the page shows |
+|---|---|
+| A list, such as `480p` and `720p` | Those choices |
+| `[]`: nothing to choose | One short line that says so, and no control |
+| `null`: it is chosen in that AI by hand | One line that says so |
+
+| Grok through Frame, on 2027-01-01 | Shape | Quality |
+|---|---|---|
+| A new picture | 1:1, 16:9, 9:16, 3:2, 2:3 | No setting. Our six came out as 1248x832, 720x1280 and 1280x720 |
+| A clip | The same, and 4:3 and 3:4 | 480p or 720p. 720p unless told otherwise, and nothing above it |
+
+- **A shape is a small outline with its numbers,** and a screen reader hears its name too: Square 1:1, Wide 16:9, Upright 9:16. A reel starts on upright, a film or a series on wide.
+- **A film, a series or a reel keeps one shape for all its shots,** because mixed shapes don't join. It is chosen with the name.
+- **A film or a series sets its quality once, and one shot can differ.** Frame keeps the film's (`frame film quality NAME 720p`, read back as `film.quality` in `frame show`), and one clip can override it.
+- **A clip starts from the approved picture** (`--start`), and Studio fills that in. An end picture is possible (`--end`) and hasn't been tried with the real service. The owner touches either only if they want to.
+
 ## The other screens
 
 | Screen | What it does |
 |---|---|
-| Before it's made | Shows what the pictures will be checked against, how many, and which AI. Nothing is sent before this press |
+| Before it's made | Shows what the pictures will be checked against, their shape and quality, how many, and which AI. Nothing is sent before this press |
 | [Choose](choose-light.webp) | One large picture, the versions under it, and what a fresh viewer saw |
 | [Mark](mark-light.webp) | Drag over what should change and say how, or over what should stay. Then before and after, with a slider |
 | [Move](move-dark.webp) | Mark what should move. Saved as a GIF or a video |
@@ -66,15 +95,15 @@ Tried on 2027-01-01 with Frame's own code: two films with the same name, each wi
 
 - **Follows:** D9, D31, D32, D191, D199, D225, D243, D336.
 - **Extends:** D62, to installing Frame.
-- **Recorded as** D338. The `media-src` rule gets its own decision with the third pull request.
+- **Recorded as** D338 and D339. The `media-src` rule gets its own decision with the third pull request.
 
 ## Pull requests
 
 1. The menu entry, the chosen start screen, and Install Frame.
-2. The Library, folders, and naming a film or series, if the owner says yes to the drawings.
-3. One project: versions, the viewer's answers, and Approve.
+2. The Library, folders, and naming a film or series (D339).
+3. One project: its pictures, versions, the viewer's answers, and Approve. The Library's pictures come with it.
 4. Clips, GIFs and films play.
-5. Make pictures, and choose the AI.
+5. Make pictures, and choose the AI, the shape and the quality.
 6. Mark a spot, and before and after.
 7. Motion, saved as a GIF or video.
 8. Reels and films on a timeline.
@@ -84,14 +113,14 @@ Tried on 2027-01-01 with Frame's own code: two films with the same name, each wi
 
 | For | Needed in Frame | On 2027-01-01 |
 |---|---|---|
-| 2 and 3 | `status` and `show` in JSON, and an approval that takes the file's fingerprint | Being written |
+| 2 and 3 | `status` and `show` in JSON, and an approval that takes the file's fingerprint | `status` is written (0.5.0), not merged. The Library uses it. The others are being written |
 | 5 | The safe sending command, with Grok as one of several | Written, not merged. Tried with Grok: six pictures of six, 21 to 32 seconds each, nothing private sent, the words passed on unchanged. Changes and clips not tried |
 | 6 | Asking an AI to change only the marked spot | A change made elsewhere can be checked and kept. Asking for it isn't there |
 | 8 | A reel: several short upright clips with words and sound, without a film's ten steps | Missing. Frame has single clips and whole films |
 | 9 | A series: episodes in one folder that share characters, places and a look, and a check that they still match | Missing. Episodes can share a folder, but each has its own list of characters |
 | 9 | Recognising a face from shot to shot | Missing. It needs another tool |
 
-Folders, names and the Library need nothing from Frame.
+Folders and names need nothing from Frame. The list of what was made needs `status`.
 
 ## Honest limits
 
