@@ -91,10 +91,10 @@ const columnsOf = (s: Store): string[] => s.prepare<[], string>("SELECT name FRO
 
 describe("migration 25: playbooks.target_repo (AC1)", () => {
   it("is version 25, named playbook_target_repo, below 26 (auth_provider_rejection) and 27 (loomwright_cockpit) and 28 (loomwright_mode_reset, the last migration), and adds one nullable TEXT column with no default, no *_set_by and no trigger", () => {
-    expect(migrations.at(-41)).toBe(playbookTargetRepo);
-    expect(migrations.at(-40)).toBe(authProviderRejection);
-    expect(migrations.at(-39)).toBe(loomwrightCockpit);
-    expect(migrations.at(-38)).toBe(loomwrightModeReset);
+    expect(migrations.at(-42)).toBe(playbookTargetRepo);
+    expect(migrations.at(-41)).toBe(authProviderRejection);
+    expect(migrations.at(-40)).toBe(loomwrightCockpit);
+    expect(migrations.at(-39)).toBe(loomwrightModeReset);
     expect([playbookTargetRepo.version, playbookTargetRepo.name]).toEqual([25, "playbook_target_repo"]);
     expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([66, "frame_library"]);
     const cols = columnsOf(store);

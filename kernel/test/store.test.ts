@@ -1840,7 +1840,7 @@ describe("migration 38: messaging_gateway (D77 build 2)", () => {
 
   it("is version 38, named messaging_gateway, below 39 (approval_owner_hold); 42 (events_by_kind_index) is the last migration", () => {
     expect([messagingGateway.version, messagingGateway.name]).toEqual([38, "messaging_gateway"]);
-    expect(migrations.at(-28)).toBe(messagingGateway);
+    expect(migrations.at(-29)).toBe(messagingGateway);
   });
 
   it("upgrades a v37 store: the five gateway tables, no CHECK, no trigger, and the integrity check passes", () => {
@@ -1923,12 +1923,12 @@ describe("migration 23: playbook_jobs", () => {
   const V22 = migrations.slice(0, 22);
 
   it("is version 23, named playbook_jobs, directly below 24 (saved_workspaces) and 25 (playbook_target_repo, the last migration)", () => {
-    expect(migrations.at(-43)).toBe(playbookJobs);
-    expect(migrations.at(-42)).toBe(savedWorkspaces);
-    expect(migrations.at(-41)).toBe(playbookTargetRepo);
-    expect(migrations.at(-40)).toBe(authProviderRejection);
-    expect(migrations.at(-39)).toBe(loomwrightCockpit);
-    expect(migrations.at(-38)).toBe(loomwrightModeReset);
+    expect(migrations.at(-44)).toBe(playbookJobs);
+    expect(migrations.at(-43)).toBe(savedWorkspaces);
+    expect(migrations.at(-42)).toBe(playbookTargetRepo);
+    expect(migrations.at(-41)).toBe(authProviderRejection);
+    expect(migrations.at(-40)).toBe(loomwrightCockpit);
+    expect(migrations.at(-39)).toBe(loomwrightModeReset);
     expect([playbookJobs.version, playbookJobs.name]).toEqual([23, "playbook_jobs"]);
   });
 
@@ -1993,9 +1993,9 @@ describe("migration 27: loomwright_cockpit", () => {
 
   it("is version 27, named loomwright_cockpit, directly above 26 (auth_provider_rejection) and below 28 (loomwright_mode_reset, the last migration)", () => {
     expect([loomwrightCockpit.version, loomwrightCockpit.name]).toEqual([27, "loomwright_cockpit"]);
-    expect(migrations.at(-39)).toBe(loomwrightCockpit);
-    expect(migrations.at(-38)).toBe(loomwrightModeReset);
-    expect(migrations.at(-40)).toBe(authProviderRejection);
+    expect(migrations.at(-40)).toBe(loomwrightCockpit);
+    expect(migrations.at(-39)).toBe(loomwrightModeReset);
+    expect(migrations.at(-41)).toBe(authProviderRejection);
     expect(migrations.map((m) => m.version)).toEqual(Array.from({ length: 66 }, (_, i) => i + 1));
   });
 
@@ -2085,7 +2085,7 @@ describe("migration 27: loomwright_cockpit", () => {
 
     const store = open();
     expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([66, "frame_library"]);
-    expect(tableNames(store)).toEqual([...beforeTables, ...COCKPIT_TABLES, "automate_run_order", "card_checks", "card_help_holds", "doing_asks", "poll_watches", "removed_workspaces", "session_live_usage", "token_limit_allowances", "token_limit_answers", "token_limit_choices", "token_limit_notices", "token_limit_stops", "loomwright_project_crew", "project_question_settings", "lane_runs", "lane_usage", "lane_log_reads", "lane_sessions", "gateway_channels", "gateway_messages", "gateway_nonces", "gateway_drafts", "gateway_inbound", "standing_answers", "requirement_threads", "requirement_turns", "requirement_relays", "usage_alerts", "email_drafts", "wright_access", "browser_tasks", "browser_steps", "yahoo_drafts"].sort());
+    expect(tableNames(store)).toEqual([...beforeTables, ...COCKPIT_TABLES, "automate_run_order", "card_checks", "card_help_holds", "doing_asks", "poll_watches", "removed_workspaces", "session_live_usage", "token_limit_allowances", "token_limit_answers", "token_limit_choices", "token_limit_notices", "token_limit_stops", "loomwright_project_crew", "project_question_settings", "lane_runs", "lane_usage", "lane_log_reads", "lane_sessions", "gateway_channels", "gateway_messages", "gateway_nonces", "gateway_drafts", "gateway_inbound", "standing_answers", "requirement_threads", "requirement_turns", "requirement_relays", "usage_alerts", "email_drafts", "wright_access", "browser_tasks", "browser_steps", "yahoo_drafts", "frame_filed", "frame_folders", "frame_projects"].sort());
     expect(store.prepare("SELECT path, repo FROM saved_workspaces").all()).toEqual([{ path: "/w/a", repo: "o/r" }]);
     for (const table of COCKPIT_TABLES) expect(store.prepare(`SELECT count(*) FROM ${table}`).pluck().get(), table).toBe(0);
     store.close();
@@ -2132,8 +2132,8 @@ describe("migration 28: loomwright_mode_reset", () => {
 
   it("is version 28, named loomwright_mode_reset, directly above 27 (loomwright_cockpit) and below 29 (archive, the last migration); above 27 (loomwright_cockpit)", () => {
     expect([loomwrightModeReset.version, loomwrightModeReset.name]).toEqual([28, "loomwright_mode_reset"]);
-    expect(migrations.at(-38)).toBe(loomwrightModeReset);
-    expect(migrations.at(-39)).toBe(loomwrightCockpit);
+    expect(migrations.at(-39)).toBe(loomwrightModeReset);
+    expect(migrations.at(-40)).toBe(loomwrightCockpit);
     expect(migrations.map((m) => m.version)).toEqual(Array.from({ length: 66 }, (_, i) => i + 1));
   });
 
@@ -2168,7 +2168,7 @@ describe("migration 28: loomwright_mode_reset", () => {
     const store = open();
     expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([66, "frame_library"]);
     expect(modes(store)).toEqual(before);
-    expect(tableNames(store)).toEqual([...beforeTables, "automate_run_order", "card_checks", "card_help_holds", "doing_asks", "poll_watches", "removed_workspaces", "session_live_usage", "token_limit_allowances", "token_limit_answers", "token_limit_choices", "token_limit_notices", "token_limit_stops", "loomwright_project_crew", "project_question_settings", "lane_runs", "lane_usage", "lane_log_reads", "lane_sessions", "gateway_channels", "gateway_messages", "gateway_nonces", "gateway_drafts", "gateway_inbound", "standing_answers", "requirement_threads", "requirement_turns", "requirement_relays", "usage_alerts", "email_drafts", "wright_access", "browser_tasks", "browser_steps", "yahoo_drafts"].sort());
+    expect(tableNames(store)).toEqual([...beforeTables, "automate_run_order", "card_checks", "card_help_holds", "doing_asks", "poll_watches", "removed_workspaces", "session_live_usage", "token_limit_allowances", "token_limit_answers", "token_limit_choices", "token_limit_notices", "token_limit_stops", "loomwright_project_crew", "project_question_settings", "lane_runs", "lane_usage", "lane_log_reads", "lane_sessions", "gateway_channels", "gateway_messages", "gateway_nonces", "gateway_drafts", "gateway_inbound", "standing_answers", "requirement_threads", "requirement_turns", "requirement_relays", "usage_alerts", "email_drafts", "wright_access", "browser_tasks", "browser_steps", "yahoo_drafts", "frame_filed", "frame_folders", "frame_projects"].sort());
     expect(store.prepare("SELECT path, repo FROM saved_workspaces").all()).toEqual([{ path: "/w/a", repo: "o/r" }]);
     expect(store.prepare<[string], string>("SELECT sql FROM sqlite_master WHERE name = ?").pluck().get("loomwright_action_modes")).toMatch(/CHECK \(set_by IN \('owner', 'kernel'\)\)/);
     store.close();
@@ -2334,7 +2334,7 @@ describe("Store: integrity check at open", () => {
       open().close();
       tamper("DELETE FROM schema_migrations WHERE version = 1; DROP TRIGGER events_no_update;");
       expect(refusal(StoreIntegrityError).problems).toEqual([
-        "schema_migrations records versions 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, not a contiguous run from 1",
+        "schema_migrations records versions 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, not a contiguous run from 1",
         "trigger events_no_update is missing",
       ]);
     });
@@ -2343,7 +2343,7 @@ describe("Store: integrity check at open", () => {
       open().close();
       tamper("DELETE FROM schema_migrations WHERE version = 3");
       expect(refusal(StoreIntegrityError).problems).toEqual([
-        "schema_migrations records versions 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, not a contiguous run from 1",
+        "schema_migrations records versions 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, not a contiguous run from 1",
       ]);
     });
 
@@ -2383,7 +2383,7 @@ describe("Store: integrity check at open", () => {
     const err = refusal(StoreSchemaTooNewError);
     expect(err.code).toBe("STORE_SCHEMA_TOO_NEW");
     expect(err.unknownVersions).toEqual([99]);
-    expect(err.knownVersion).toBe(65);
+    expect(err.knownVersion).toBe(66);
     expect(err.message).toContain("99");
     inspect(tmp, (db) =>
       expect(db.prepare("SELECT version FROM schema_migrations ORDER BY version").pluck().all()).toEqual([
@@ -2728,7 +2728,7 @@ describe("migration 39: approval_owner_hold (D90)", () => {
 
   it("is version 39, named approval_owner_hold, directly below 40 (question_cap_removed) and 41 (standing_answers) and 42 (events_by_kind_index, the last migration)", () => {
     expect([approvalOwnerHold.version, approvalOwnerHold.name]).toEqual([39, "approval_owner_hold"]);
-    expect(migrations.at(-27)).toBe(approvalOwnerHold);
+    expect(migrations.at(-28)).toBe(approvalOwnerHold);
   });
 
   it("upgrades a v38 store: approvals gains owner_hold_at (null: not held) and every row stays; it re-runs as a no-op", () => {
@@ -2759,7 +2759,7 @@ describe("migration 40: question_cap_removed (D100)", () => {
 
   it("is version 40, named question_cap_removed, directly below 41 (standing_answers) and 42 (events_by_kind_index, the last migration)", () => {
     expect([questionCapRemoved.version, questionCapRemoved.name]).toEqual([40, "question_cap_removed"]);
-    expect(migrations.at(-26)).toBe(questionCapRemoved);
+    expect(migrations.at(-27)).toBe(questionCapRemoved);
   });
 
   it("upgrades a v39 store: a stored cap is dropped, kept as one event, and the kinds, auto mode and set_at stay; it re-runs as a no-op", () => {
@@ -2796,7 +2796,7 @@ describe("migration 41: standing_answers (D120)", () => {
 
   it("is version 41, named standing_answers, directly below 42 (events_by_kind_index, the last migration)", () => {
     expect([standingAnswers.version, standingAnswers.name]).toEqual([41, "standing_answers"]);
-    expect(migrations.at(-25)).toBe(standingAnswers);
+    expect(migrations.at(-26)).toBe(standingAnswers);
   });
 
   it("upgrades a v40 store with an empty table (nothing ships standing), one live row per project, playbook and kind; it re-runs as a no-op", () => {

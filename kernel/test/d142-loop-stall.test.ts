@@ -51,7 +51,7 @@ describe("D142: migration 42 indexes events by kind", () => {
     expect([eventsByKindIndex.version, eventsByKindIndex.name]).toEqual([42, "events_by_kind_index"]);
     const cols = env.store.prepare<[], { name: string }>("SELECT name FROM pragma_index_info('events_by_kind_id') ORDER BY seqno").all();
     expect(cols.map((c) => c.name)).toEqual(["kind", "id"]);
-    expect(migrations.at(-24)).toBe(eventsByKindIndex);
+    expect(migrations.at(-25)).toBe(eventsByKindIndex);
     seedNoise(env.store, 1);
     expect(() => env.store.prepare("DELETE FROM events").run()).toThrow(/append-only/);
   });

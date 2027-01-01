@@ -234,7 +234,6 @@ export function createFrameLibraryRoutes(deps: FrameLibraryDeps = {}): readonly 
     (change: (req: ContributedRouteRequest) => ContributedRouteResponse | Promise<ContributedRouteResponse>) =>
     async (req: ContributedRouteRequest): Promise<ContributedRouteResponse> =>
       req.caller?.client === "session" ? NO_SESSION : change(req);
-  const record = (req: ContributedRouteRequest, kind: string, payload: Record<string, unknown>): void => void appendEvent(req.store, kind, NO_REF, payload, req.now().toISOString());
   const folderOf = (req: ContributedRouteRequest) => req.store.prepare<[number], { id: number; name: string }>("SELECT id, name FROM frame_folders WHERE id = ?").get(idOf(req.params.id));
 
   const addFolder = (req: ContributedRouteRequest): ContributedRouteResponse => {
@@ -245,7 +244,7 @@ export function createFrameLibraryRoutes(deps: FrameLibraryDeps = {}): readonly 
     if (taken(req.store, "frame_folders", name)) return FOLDER_TAKEN;
     return req.store.transaction(() => {
       const id = Number(req.store.prepare("INSERT INTO frame_folders (name, name_key, created_at) VALUES (?, ?, ?)").run(name, keyOf(name), req.now().toISOString()).lastInsertRowid);
-      record(req, "frame_folder_created", { name });
+      appendEvent(req.store, "frame_folder_created", NO_REF, { name }, req.now().toISOString());
       return { status: 201, body: { id, name } };
     });
   };
@@ -260,7 +259,7 @@ export function createFrameLibraryRoutes(deps: FrameLibraryDeps = {}): readonly 
     if (taken(req.store, "frame_folders", name, row.id)) return FOLDER_TAKEN;
     return req.store.transaction(() => {
       req.store.prepare("UPDATE frame_folders SET name = ?, name_key = ? WHERE id = ?").run(name, keyOf(name), row.id);
-      if (name !== row.name) record(req, "frame_folder_renamed", { before: row.name, name });
+      if (name !== row.name) appendEvent(req.store, "frame_folder_renamed", NO_REF, { before: row.name, name }, req.now().toISOString());
       return { status: 200, body: { id: row.id, name } };
     });
   };
@@ -273,7 +272,7 @@ export function createFrameLibraryRoutes(deps: FrameLibraryDeps = {}): readonly 
       req.store.prepare("UPDATE frame_projects SET folder_id = NULL WHERE folder_id = ?").run(row.id);
       req.store.prepare("DELETE FROM frame_filed WHERE folder_id = ?").run(row.id);
       req.store.prepare("DELETE FROM frame_folders WHERE id = ?").run(row.id);
-      record(req, "frame_folder_removed", { name: row.name });
+      appendEvent(req.store, "frame_folder_removed", NO_REF, { name: row.name }, req.now().toISOString());
       return { status: 200, body: row };
     });
   };
@@ -340,7 +339,7 @@ export function createFrameLibraryRoutes(deps: FrameLibraryDeps = {}): readonly 
     try {
       return req.store.transaction(() => {
         const id = Number(req.store.prepare("INSERT INTO frame_projects (kind, name, name_key, dir, created_at) VALUES (?, ?, ?, ?, ?)").run(kind, name, keyOf(name), dir, req.now().toISOString()).lastInsertRowid);
-        record(req, "frame_project_created", { kind, name });
+        appendEvent(req.store, "frame_project_created", NO_REF, { kind, name }, req.now().toISOString());
         return { status: 201, body: { id, kind, name } };
       });
     } catch (err) {
@@ -360,7 +359,7 @@ export function createFrameLibraryRoutes(deps: FrameLibraryDeps = {}): readonly 
     if (taken(req.store, "frame_projects", name, row.id)) return PROJECT_TAKEN;
     return req.store.transaction(() => {
       req.store.prepare("UPDATE frame_projects SET name = ?, name_key = ? WHERE id = ?").run(name, keyOf(name), row.id);
-      if (name !== row.name) record(req, "frame_project_renamed", { kind: row.kind, before: row.name, name });
+      if (name !== row.name) appendEvent(req.store, "frame_project_renamed", NO_REF, { kind: row.kind, before: row.name, name }, req.now().toISOString());
       return { status: 200, body: { id: row.id, kind: row.kind, name } };
     });
   };

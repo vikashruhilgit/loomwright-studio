@@ -655,6 +655,11 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     return g("state") === "installed" ? "Frame was installed." : `Frame wasn't installed${withText(g("message"), ": ")}.`;
   },
+  frame_folder_created: (p) => `You made the folder${withText(reader(p)("name"), " ")} in Frame's Library.`,
+  frame_folder_renamed: (p) => `You renamed the folder${withText(reader(p)("before"), " ")} in Frame's Library${withText(reader(p)("name"), " to ")}.`,
+  frame_folder_removed: (p) => `You removed the folder${withText(reader(p)("name"), " ")} from Frame's Library. What was in it stayed.`,
+  frame_project_created: (p) => `You named a ${reader(p)("kind") === "series" ? "series" : "film"} in Frame${withText(reader(p)("name"), ": ")}.`,
+  frame_project_renamed: (p) => `You renamed the ${reader(p)("kind") === "series" ? "series" : "film"}${withText(reader(p)("before"), " ")} in Frame${withText(reader(p)("name"), " to ")}.`,
   plugin_update_started: (p) => {
     const g = reader(p);
     const who = g("by") === "unattended" ? "on its own (unattended updates are on)" : g("by") === "hold" ? "by you, once nothing was running (Update when ready)" : "by you";

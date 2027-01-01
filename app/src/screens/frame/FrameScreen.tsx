@@ -1,6 +1,7 @@
 // Frame's first page (D338): one big frame that shows an example and takes the shape of what is chosen, and below it
 // what this computer still needs. Nothing can be made from here yet, so the page has no box to type an idea into: it
-// would be a button that does nothing. It says so instead.
+// would be a button that does nothing. It says so instead. A film or a series can be named, which makes its folder (D339),
+// and the Library is a page of its own.
 import { useEffect, useState } from "react";
 import type { CSSProperties } from "react";
 import { getBridge } from "../../api/bridge";
@@ -11,8 +12,12 @@ import type { Failure } from "../../components/Failure/failure-model";
 import { WORDS } from "../../platform/words";
 import { POLL_MS, send, usePolledRead } from "../loomwright/cockpit-api";
 import { replyFailed } from "../schedules/model";
+import { navigate } from "../chat/model";
 import { KINDS } from "./examples";
 import type { Kind, KindId } from "./examples";
+import { Library } from "./Library";
+import { NameProject } from "./NameProject";
+import { LIBRARY_HASH, useHash } from "./useHash";
 import "./frame.css";
 
 const READ = { action: "Look for Frame", request: "GET /frame", undone: "Studio can't tell if Frame is here", check: "Studio looks again by itself." };
@@ -107,10 +112,21 @@ function Example({ kind }: { readonly kind: Kind }) {
 
 export function FrameScreen({ pollMs = POLL_MS }: { readonly pollMs?: number }) {
   const api = getBridge() as StudioBridge | undefined;
+  const library = useHash().startsWith(LIBRARY_HASH);
+  return library && api !== undefined ? <Library api={api} pollMs={pollMs} /> : <Start api={api} pollMs={pollMs} />;
+}
+
+function Start({ api, pollMs }: { readonly api: StudioBridge | undefined; readonly pollMs: number }) {
+  const [naming, setNaming] = useState(false);
   const [chosen, setChosen] = useState<KindId>("still");
   const kind = KINDS.find((k) => k.id === chosen) ?? (KINDS[0] as Kind);
   return (
     <div className="frame-page" data-testid="screen-frame">
+      {api === undefined ? null : (
+        <div className="frame-top">
+          <Button onClick={() => navigate(LIBRARY_HASH)}>Library</Button>
+        </div>
+      )}
       <div className="frame-hang">
         <div className="frame-wood" data-kind={kind.id} style={{ "--frame-ratio": kind.ratio } as CSSProperties}>
           {(kind.behind ?? []).map((src) => (
@@ -138,6 +154,12 @@ export function FrameScreen({ pollMs = POLL_MS }: { readonly pollMs?: number }) 
           </button>
         ))}
       </div>
+      {api !== undefined && (kind.id === "film" || kind.id === "series") ? (
+        <>
+          <Button onClick={() => setNaming(true)}>{`Name a ${kind.id}`}</Button>
+          {naming ? <NameProject api={api} kind={kind.id} onDone={() => navigate(LIBRARY_HASH)} onCancel={() => setNaming(false)} /> : null}
+        </>
+      ) : null}
       <div className="frame-needs">{api === undefined ? null : <FrameHere api={api} pollMs={pollMs} />}</div>
     </div>
   );

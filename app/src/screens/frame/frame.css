@@ -181,6 +181,224 @@
   overflow: auto;
   white-space: pre-wrap;
 }
+.frame-top {
+  align-self: flex-end;
+}
+
+/* Naming a film, a series or a folder (D339). */
+.frame-naming {
+  margin-top: var(--space-3);
+}
+.frame-inside {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-2);
+  margin: var(--space-4) 0 var(--space-3);
+  padding: 0;
+  list-style: none;
+  text-align: center;
+}
+.frame-inside i {
+  display: grid;
+  place-items: center;
+  height: 64px;
+  margin-bottom: var(--space-1);
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+  color: var(--ink-secondary);
+}
+.frame-inside img {
+  width: 100%;
+  height: 64px;
+  object-fit: cover;
+}
+.frame-inside svg,
+.frame-library svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* The Library (D339). */
+.frame-library {
+  box-sizing: border-box;
+  height: 100%;
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / 190px minmax(0, 1fr);
+  gap: var(--space-3) var(--space-5);
+  padding: var(--space-3) var(--space-5) 0 var(--space-4);
+}
+.frame-library p,
+.frame-library h2 {
+  margin: 0;
+}
+.frame-library > header {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.frame-library > header h2 {
+  min-width: 0;
+  overflow: hidden;
+  font: 600 15px/20px var(--font-sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.frame-library > header > span {
+  flex: 1;
+}
+.frame-library select {
+  min-width: 0;
+  height: 28px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+}
+.frame-library > nav {
+  overflow: auto;
+  padding: 2px;
+}
+.frame-library > nav h3 {
+  margin: 0;
+  padding: var(--space-4) 10px var(--space-1);
+  color: var(--ink-secondary);
+  font: 600 13px/18px var(--font-sans);
+}
+.frame-library > nav p {
+  padding: var(--space-2) 10px;
+}
+.frame-library > nav button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+}
+.frame-library > nav button span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.frame-library > nav button small {
+  color: var(--ink-secondary);
+  font: inherit;
+}
+.frame-library > nav button:hover {
+  background: var(--surface-sunken);
+}
+.frame-library > nav button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+.frame-library > nav button[data-over="true"] {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.frame-library button:focus-visible,
+.frame-library select:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.frame-library > section {
+  overflow: auto;
+  padding: 2px 2px var(--space-5);
+}
+.frame-library .frame-note {
+  margin-bottom: var(--space-3);
+  
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+}
+.frame-library > section ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: var(--space-4) var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.frame-tile {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.frame-tile[draggable="true"] {
+  cursor: grab;
+}
+.frame-tile-art {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 112px;
+  margin: 6px 6px var(--space-1) 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  color: var(--ink-secondary);
+}
+.frame-tile[data-project] .frame-tile-art {
+  box-shadow:
+    4px -4px 0 -1px var(--surface-sunken),
+    4px -4px 0 0 var(--border);
+}
+.frame-library .frame-tile-art svg {
+  width: 30px;
+  height: 30px;
+}
+.frame-tile-art em {
+  position: absolute;
+  top: var(--space-2);
+  right: var(--space-2);
+  padding: 1px var(--space-2);
+  border-radius: 99px;
+  background: var(--attention-soft);
+  color: var(--attention);
+  font: 600 12px/18px var(--font-sans);
+}
+.frame-tile strong {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.frame-tile-do {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 28px;
+}
+.frame-tile-do select {
+  flex: 0 1 auto;
+}
+@media (max-width: 860px) {
+  .frame-library {
+    grid-template-columns: 150px minmax(0, 1fr);
+    column-gap: var(--space-3);
+    padding-inline: var(--space-3);
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .frame-wood {
     transition: none;

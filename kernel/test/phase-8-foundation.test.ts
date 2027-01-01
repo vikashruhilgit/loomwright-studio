@@ -661,15 +661,15 @@ describe("migration 20: phase_8_foundation", () => {
 
   it("is version 20, named phase_8_foundation, directly below 21 (playbook_merge_requirement), 22 (thread_continuity), 23 (playbook_jobs), 24 (saved_workspaces), 25 (playbook_target_repo), 26 (auth_provider_rejection) and 27 (loomwright_cockpit, last), and the list is contiguous from 1", () => {
     expect([phase8Foundation.version, phase8Foundation.name]).toEqual([20, "phase_8_foundation"]);
-    expect(migrations.at(-46)).toBe(phase8Foundation);
-    expect(migrations.at(-45)).toBe(playbookMergeRequirement);
-    expect(migrations.at(-44)).toBe(threadContinuity);
-    expect(migrations.at(-43)).toBe(playbookJobs);
-    expect(migrations.at(-42)).toBe(savedWorkspaces);
-    expect(migrations.at(-41)).toBe(playbookTargetRepo);
-    expect(migrations.at(-40)).toBe(authProviderRejection);
-    expect(migrations.at(-39)).toBe(loomwrightCockpit);
-    expect(migrations.at(-38)).toBe(loomwrightModeReset);
+    expect(migrations.at(-47)).toBe(phase8Foundation);
+    expect(migrations.at(-46)).toBe(playbookMergeRequirement);
+    expect(migrations.at(-45)).toBe(threadContinuity);
+    expect(migrations.at(-44)).toBe(playbookJobs);
+    expect(migrations.at(-43)).toBe(savedWorkspaces);
+    expect(migrations.at(-42)).toBe(playbookTargetRepo);
+    expect(migrations.at(-41)).toBe(authProviderRejection);
+    expect(migrations.at(-40)).toBe(loomwrightCockpit);
+    expect(migrations.at(-39)).toBe(loomwrightModeReset);
     expect(migrations.map((m) => m.version)).toEqual(Array.from({ length: 66 }, (_, i) => i + 1));
   });
 
