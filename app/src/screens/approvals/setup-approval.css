@@ -121,8 +121,9 @@ button.setup-head:focus-visible {
 .setup-line[data-side="removed"] {
   background: var(--diff-del-soft);
 }
+/* New since the last look. The accent, as amber edges mean only what waits (D343). */
 .setup-line[data-new] {
-  border-left-color: var(--attention-edge);
+  border-left-color: var(--accent);
 }
 .setup-sign {
   text-align: center;

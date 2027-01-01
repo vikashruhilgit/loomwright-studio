@@ -97,4 +97,9 @@ describe("depth instead of outlines", () => {
     expect(raised.length).toBeGreaterThan(40);
     expect(raised.flatMap((r) => drawn(r.selector).filter((what) => !has(what)).map((what) => `${r.file} ${what}`))).toEqual([]);
   });
+
+  it("the amber edge is drawn by the shared waiting bar alone", () => {
+    const sheets = readdirSync(SRC, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".css") && !f.endsWith("tokens.css"));
+    expect(sheets.filter((f) => readFileSync(join(SRC, f), "utf8").includes("--attention-edge"))).toEqual([]);
+  });
 });
