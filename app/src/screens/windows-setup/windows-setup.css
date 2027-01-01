@@ -1,10 +1,14 @@
-/* The first start on a Windows PC (docs/design/evidence/windows-first-start). Every colour is a token. */
+/* The first start, on a Windows PC (docs/design/evidence/windows-first-start) and on a Mac. Every colour is a token. */
 .wset {
   display: grid;
   grid-template-rows: var(--titlebar-height) minmax(0, 1fr);
   height: 100vh;
   background: var(--ground);
   color: var(--ink);
+}
+/* The Mac's own three buttons are at the left (`MAC_FRAME` in electron/window-frame.ts). */
+.wset[data-testid="mac-setup"] .titlebar {
+  padding-left: 84px;
 }
 .wset-logo {
   width: 20px;

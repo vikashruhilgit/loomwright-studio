@@ -1,6 +1,6 @@
 # Updates on Windows
 
-Part of [the architecture](../ARCHITECTURE.md). Code: `app/electron/update/` (the keeper does it), `app/src/shell/KernelUpdate.tsx` (what the owner sees). On a Mac `studio service install` does the same work ([D276](../decisions/D276.md)).
+Part of [the architecture](../ARCHITECTURE.md). Code: `app/electron/update/` (the keeper does it), `app/src/shell/KernelUpdate.tsx` (what the owner sees). On a Mac a later DMG does the same work with `studio service install` ([mac-dmg.md](mac-dmg.md)) ([D276](../decisions/D276.md)).
 
 Studio on Windows has two parts: the app in Windows, and the kernel in [Studio's Linux](studios-linux.md).
 

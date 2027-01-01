@@ -43,6 +43,7 @@ import {
   removeOldKernelApps,
   renderPlist,
   CLAUDE_CLI_TOOLS,
+  RUNTIME_NODE,
   RUN_CHECK_TOOLS,
   resolveServiceToolPath,
   claudeCliToolWarning,
@@ -968,6 +969,55 @@ describe("the install copy (H07, A1)", () => {
       `studio service: ${join(sourceRoot, "package.json")} has no usable version`,
     );
     expect(l.calls).toEqual([]);
+  });
+});
+
+describe("a kernel that brings its own Node (the DMG)", () => {
+  const SDK = "node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64";
+  const appDir = (version = VERSION) => join(dataDir, "app", version);
+  const plist = () => readFileSync(plistPath(homeDir), "utf8");
+
+  function bringNode(body = "node"): void {
+    mkdirSync(join(sourceRoot, "runtime"), { recursive: true });
+    writeFileSync(join(sourceRoot, "runtime", "node"), body, { mode: 0o755 });
+  }
+
+  it("is copied with the kernel, and the plist runs that copy and no other Node", () => {
+    bringNode();
+    installService({ dataDir, sourceRoot, env: {} }, launchctl().deps);
+    expect(readFileSync(join(appDir(), RUNTIME_NODE), "utf8")).toBe("node");
+    expect(statSync(join(appDir(), RUNTIME_NODE)).mode & 0o111).not.toBe(0);
+    expect(plist()).toContain(`<string>${join(appDir(), RUNTIME_NODE)}</string>\n    <string>${installedDaemon}</string>`);
+    expect(plist()).not.toContain(process.execPath);
+  });
+
+  it("its Node and Claude's tool are on the PATH only when the Mac has none, after the Mac's own dirs", () => {
+    bringNode();
+    const r = installService({ dataDir, sourceRoot, env: {} }, launchctl().deps);
+    expect(r.path).toBe(`${join(appDir(), "runtime")}:${join(appDir(), SDK)}:${LAUNCHD_DEFAULT_PATH}`);
+    expect(r.tools).toMatchObject({ node: join(appDir(), "runtime", "node"), claude: join(appDir(), SDK, "claude"), npm: null });
+    removeOldKernelApps(dataDir, VERSION);
+
+    const own = dirname(fakeBinary("node", ""));
+    fakeBinary("claude", "");
+    expect(installService({ dataDir, sourceRoot, env: { PATH: own } }, launchctl().deps).path).toBe(`${own}:${LAUNCHD_DEFAULT_PATH}`);
+  });
+
+  it("an update given the old plist's PATH doesn't keep the old kernel's own dirs", () => {
+    bringNode();
+    verifiedInstall({ dataDir, sourceRoot, env: {} }, launchctl().deps);
+    chmodSync(join(appDir(), SDK, "claude"), 0o755);
+    const old = `${join(appDir(), "runtime")}:${join(appDir(), SDK)}`;
+    makeSourceKernel(sourceRoot, "1.2.4");
+    expect(installService({ dataDir, sourceRoot, env: { PATH: old } }, launchctl({ loaded: true }).deps).path).toBe(
+      `${join(appDir("1.2.4"), "runtime")}:${join(appDir("1.2.4"), SDK)}:${LAUNCHD_DEFAULT_PATH}`,
+    );
+  });
+
+  it("without one nothing changes: this Node runs it, and nothing of the kernel's is on the PATH", () => {
+    const r = installService({ dataDir, sourceRoot, env: {} }, launchctl().deps);
+    expect(r.path).toBe(LAUNCHD_DEFAULT_PATH);
+    expect(plist()).toContain(`<string>${process.execPath}</string>`);
   });
 });
 

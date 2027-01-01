@@ -106,6 +106,11 @@ export const CHANNELS = Object.freeze({
   kernelUpdateGet: "studio:kernel-update:get",
   kernelUpdateStart: "studio:kernel-update:start",
   kernelUpdateStop: "studio:kernel-update:stop",
+  kernelUpdateKeep: "studio:kernel-update:keep",
+  /** The same three for the first start on a Mac (`setup/mac-setup.ts`): where it is, one of `MAC_SETUP_ACTIONS`, and one `MacSetupState`. */
+  macSetupGet: "studio:mac-setup:get",
+  macSetupPress: "studio:mac-setup:press",
+  macSetupState: "studio:mac-setup:state",
   /** Renderer -> main: the owner's own tabs (`browser/owner-browser.ts`). Carries no argument. */
   ownTabsGet: "studio:own-tabs:get",
   /** Renderer -> main: one `OwnTabsAction`; the main process validates it. */
@@ -205,6 +210,9 @@ export const INVOKE_CHANNELS: readonly string[] = [
   CHANNELS.kernelUpdateGet,
   CHANNELS.kernelUpdateStart,
   CHANNELS.kernelUpdateStop,
+  CHANNELS.kernelUpdateKeep,
+  CHANNELS.macSetupGet,
+  CHANNELS.macSetupPress,
   CHANNELS.ownTabsGet,
   CHANNELS.ownTabsAct,
   CHANNELS.ownTabsPlace,
@@ -226,6 +234,9 @@ export const FLOATING_CHANNELS = Object.freeze({
 
 /** A word the main process gives its own window in a test, so that the preload shows a Windows PC on any computer. */
 export const PLAYS_WINDOWS = "--studio-plays-windows";
+
+/** The same where Studio came from a DMG and brought its kernel. */
+export const HAS_MAC_SETUP = "--studio-mac-setup";
 
 /** A word the main process gives its own window where the owner's own tabs are on. */
 export const HAS_OWN_TABS = "--studio-own-tabs";

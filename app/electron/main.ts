@@ -14,6 +14,7 @@ import { isAbsolute, join } from "node:path";
 import { Menu, app, clipboard, dialog, ipcMain, powerMonitor, safeStorage, screen, session, shell, systemPreferences } from "electron";
 import type { BrowserWindowConstructorOptions, IpcMainInvokeEvent, OpenDialogOptions, WebContents } from "electron";
 import type { ApiRequest, FeedRelayFrame, KernelLogReveal, KernelUpdate, KeptTabsAnswer, KeptTabsLock, KeptTabsState, OwnPageStill, OwnPageText, OwnTabsState, PhraseTry, SetupState, TalkCards, TalkEnd, TalkEvent } from "../src/api/contract";
+import type { MacSetupState } from "../src/api/mac-setup";
 import { createPhraseStore, fakeVaultThatAsks } from "./approval-phrase";
 import type { Vault } from "./approval-phrase";
 import { startAppHeartbeat } from "./app-heartbeat";
@@ -26,7 +27,7 @@ import { createQuitQuestion } from "./browser/quit-question";
 import type { QuitQuestion } from "./browser/quit-question";
 import type { SignedInSites } from "./browser/signed-in";
 import { keptTabsAct, keptTabsAction, keptTabsState, mayHaveOwnTabs, mayKeepSignIns, mayShowPage, setUpBrowser, setUpOwnerBrowser, setUpSavedLogins, setUpSignedIn, setUpWallet } from "./browser";
-import { CHANNELS, HAS_KEPT_TABS, HAS_OWN_TABS, PLAYS_WINDOWS } from "./channels";
+import { CHANNELS, HAS_KEPT_TABS, HAS_MAC_SETUP, HAS_OWN_TABS, PLAYS_WINDOWS } from "./channels";
 import { appMenuTemplate, contextMenuTemplate } from "./context-menu";
 import { DEEP_LINK_SCHEME, linkIn, registerDeepLinks } from "./deeplink";
 import { showsWindow } from "./hidden-window";
@@ -35,6 +36,8 @@ import type { FeedHandle, KernelConnection } from "./kernel-connection";
 import { askUpdate } from "./keeper/door";
 import { createOwnKeeper, isKeeperStart, keeperDir, runKeeper } from "./keeper";
 import { macKernelPlace, resolveDataDir, tokenReaderFor, usesFixtureKernel, windowsKernelPlace } from "./kernel-place";
+import type { KernelPlace } from "./kernel-place";
+import { runningIn } from "./update";
 import { createMicrophone, fakeMicrophone, macMicrophone } from "./microphone";
 import type { Microphone } from "./microphone";
 import { NO_KERNEL_URLS, isAllowedExternal, rememberKernelUrl } from "./open-external";
@@ -42,8 +45,8 @@ import type { KernelUrls } from "./open-external";
 import { APP_USER_MODEL_ID } from "./notices";
 import { createPreferences, prefsDirFor, usesFakeOs } from "./settings";
 import type { Preferences } from "./settings";
-import { isSetupAction, playedPcFile, setUpWindows } from "./setup";
-import type { Setup } from "./setup";
+import { isMacSetupAction, isSetupAction, playedPcFile, sessionsAt, setUpMac, setUpWindows } from "./setup";
+import type { MacSetup, Setup } from "./setup";
 import { createTalk, fakeEars, helperDir, macEars } from "./talk";
 import { createPhraseTries } from "./phrase-tries";
 import type { PhraseTries } from "./phrase-tries";
@@ -102,7 +105,9 @@ export function windowOptions(preload: string, frame: BrowserWindowConstructorOp
 const KERNEL_LOG_FILE = join("logs", "kernel.err.log");
 
 /** Wires the bridge's channels to `kernel`, answering only `owner`'s window. */
-function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice, microphone: Microphone, talk: Talk, talkLimits: TalkLimitsStore, talkTone: TalkToneStore, approval: VoiceApproval, phrase: VoiceApprovalSetup, talkPhrases: TalkPhrasesSetup, onScreen: BrowserOnScreen, quitting: QuitQuestion, dataDir: string, setup: Setup | undefined, updateOf: ((word: "update" | "update start" | "update stop") => Promise<KernelUpdate>) | undefined, ownTabs: OwnerBrowser | undefined, keptTabs: () => SignedInSites | undefined, owner: () => StudioWindow | undefined): void {
+type UpdateWord = "update" | "update start" | "update stop";
+
+function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice, microphone: Microphone, talk: Talk, talkLimits: TalkLimitsStore, talkTone: TalkToneStore, approval: VoiceApproval, phrase: VoiceApprovalSetup, talkPhrases: TalkPhrasesSetup, onScreen: BrowserOnScreen, quitting: QuitQuestion, dataDir: string, setup: Setup | undefined, macSetup: MacSetup | undefined, updateOf: ((word: UpdateWord) => Promise<KernelUpdate>) | undefined, ownTabs: OwnerBrowser | undefined, keptTabs: () => SignedInSites | undefined, owner: () => StudioWindow | undefined): void {
   const fromOwner = (event: IpcMainInvokeEvent): boolean => event.sender === owner()?.webContents;
   let feed: FeedHandle | undefined;
   // The addresses the kernel itself answered (an MCP authorize URL, the App upgrade URL): the open-external
@@ -366,7 +371,21 @@ function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice
     if (!fromOwner(event) || !isSetupAction(action)) throw new Error("refused");
     await setup?.press(action);
   });
-  // The kernel's update on Windows (`update/`), which the keeper does. No argument: there is only one, the kernel that came with this Studio.
+  // The same on a Mac with a Studio from a DMG (`setup/mac-setup.ts`).
+  ipcMain.handle(CHANNELS.macSetupGet, async (event): Promise<MacSetupState> => {
+    if (!fromOwner(event)) throw new Error("refused");
+    return macSetup === undefined ? { step: "none" } : macSetup.get();
+  });
+  ipcMain.handle(CHANNELS.macSetupPress, async (event, action: unknown) => {
+    if (!fromOwner(event) || !isMacSetupAction(action)) throw new Error("refused");
+    await macSetup?.press(action);
+  });
+  ipcMain.handle(CHANNELS.kernelUpdateKeep, async (event): Promise<KernelUpdate> => {
+    if (!fromOwner(event)) throw new Error("refused");
+    await macSetup?.update.keep();
+    return macSetup?.update.state() ?? { state: "none" };
+  });
+  // The kernel's update: on Windows (`update/`) the keeper does it, on a Mac the DMG's own steps. No argument: there is only one, the kernel that came with this Studio.
   for (const [channel, word] of [[CHANNELS.kernelUpdateGet, "update"], [CHANNELS.kernelUpdateStart, "update start"], [CHANNELS.kernelUpdateStop, "update stop"]] as const) {
     ipcMain.handle(channel, async (event): Promise<KernelUpdate> => {
       if (!fromOwner(event)) throw new Error("refused");
@@ -424,6 +443,13 @@ function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice
   });
 }
 
+/** The owner's press on the update, by the word the window sent. */
+function macUpdate({ update }: MacSetup, word: UpdateWord): KernelUpdate {
+  if (word === "update start") void update.start();
+  if (word === "update stop") update.stop();
+  return update.state();
+}
+
 /** Which cards the window asked for, or `null` for anything else. */
 function parseCards(which: unknown): TalkCards | null {
   if (typeof which !== "object" || which === null) return null;
@@ -474,7 +500,7 @@ async function main(): Promise<void> {
   const place = kept ? windowsKernelPlace(keeperDir()) : macKernelPlace({ dataDir, readToken: tokenReaderFor(process.env, app.isPackaged) });
   const kernel = createKernelConnection({ place, log });
   let window: StudioWindow | undefined;
-  const send = (channel: string, value: TalkEvent | PhraseTry | SetupState | OwnTabsState | KeptTabsLock | string | null): void => {
+  const send = (channel: string, value: TalkEvent | PhraseTry | SetupState | MacSetupState | OwnTabsState | KeptTabsLock | string | null): void => {
     if (window !== undefined && !window.webContents.isDestroyed()) window.webContents.send(channel, value);
   };
   // It starts the keeper once Studio's Linux is there. The keeper goes on when Studio is quit, and with it the kernel.
@@ -484,6 +510,13 @@ async function main(): Promise<void> {
     keeper !== undefined
       ? setUpWindows({ tell: (state) => send(CHANNELS.setupState, state), log, startKernel: keeper.start, kernelRuns: async () => (await place.where()).state === "found" })
       : undefined;
+  const macSetup = WINDOWS
+    ? undefined
+    : await setUpMac({
+        tell: (state) => send(CHANNELS.macSetupState, state),
+        log,
+        sessions: () => sessionsAt(place, runningIn),
+      });
   const prefs = createPreferences({ env: process.env, isPackaged: app.isPackaged, dataDir });
   const voiceDir = (): string => prefsDirFor(process.env, app.isPackaged, () => app.getPath("userData"));
   const voice = createVoice({ dir: voiceDir, speaker: usesFakeOs(process.env, app.isPackaged) ? fakeSpeaker(voiceDir) : macSpeaker });
@@ -582,7 +615,7 @@ async function main(): Promise<void> {
     // Hidden, the window's timers run unthrottled. Its frames do not on Linux: a never-mapped
     // X11 window renders about one frame a second, so the e2e harness shows it on Linux CI.
     const drawn = (): void => (shows ? created.show() : undefined);
-    const words = [...(played ? [PLAYS_WINDOWS] : []), ...(ownTabs === undefined ? [] : [HAS_OWN_TABS]), ...(ownTabs !== undefined && mayKeepSignIns(app.isPackaged, process.platform) ? [HAS_KEPT_TABS] : [])];
+    const words = [...(played ? [PLAYS_WINDOWS] : []), ...(macSetup === undefined ? [] : [HAS_MAC_SETUP]), ...(ownTabs === undefined ? [] : [HAS_OWN_TABS]), ...(ownTabs !== undefined && mayKeepSignIns(app.isPackaged, process.platform) ? [HAS_KEPT_TABS] : [])];
     const created = createStudioWindow(words.length === 0 ? options : { ...options, webPreferences: { ...options.webPreferences, additionalArguments: words } }, drawn);
     if (!shows) created.webContents.setBackgroundThrottling(false);
     followTheme(created, WINDOWS);
@@ -643,7 +676,7 @@ async function main(): Promise<void> {
     }
   };
 
-  handleBridge(kernel, prefs, voice, microphone, talk, talkLimits, talkTone, approval, phrase, talkPhrases, onScreen, quitting, dataDir, setup, kept ? (word) => askUpdate(keeperDir(), word) : undefined, ownTabs, () => (mayKeepSignIns(app.isPackaged, process.platform) ? signedIn : undefined), () => window);
+  handleBridge(kernel, prefs, voice, microphone, talk, talkLimits, talkTone, approval, phrase, talkPhrases, onScreen, quitting, dataDir, setup, macSetup, kept ? (word) => askUpdate(keeperDir(), word) : macSetup === undefined ? undefined : async (word) => macUpdate(macSetup, word), ownTabs, () => (mayKeepSignIns(app.isPackaged, process.platform) ? signedIn : undefined), () => window);
   // Studio can't talk on Windows yet, so nothing floats there (D323).
   const floating = WINDOWS ? undefined : createFloating({ dir: voiceDir, page: join(app.getAppPath(), "dist", "floating.html"), preload: join(app.getAppPath(), "dist-electron", "floating-preload.cjs"), shows, studio: () => window, showStudio: showWindow, native: () => loadNative(nativeFile(app.isPackaged, process.resourcesPath, app.getAppPath())) });
   const links = registerDeepLinks({
@@ -663,6 +696,7 @@ async function main(): Promise<void> {
 
   await app.whenReady();
   void setup?.begin();
+  void macSetup?.begin();
   // Every web permission stays refused, the microphone too: the listening helper hears a talk, never the window
   // (`talk.ts`). macOS's own question is asked by this process alone (`microphone.ts`), after the owner's press.
   session.defaultSession.setPermissionRequestHandler((_contents, _permission, decide) => decide(false));

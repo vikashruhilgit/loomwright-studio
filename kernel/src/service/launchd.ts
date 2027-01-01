@@ -199,6 +199,15 @@ export type ClaudeCliTool = (typeof CLAUDE_CLI_TOOLS)[number];
 /** Every tool install resolves onto the plist's PATH: `SERVICE_TOOLS`, then `RUN_CHECK_TOOLS`, then `CLAUDE_CLI_TOOLS`. */
 export type ResolvedTool = ServiceTool | RunCheckTool | ClaudeCliTool;
 
+/**
+ * A Node of the kernel's own, beside `dist/` in the kernel to install (`runtime/node`), as Studio's DMG brings it. It is
+ * copied with the kernel and the plist runs that copy, so the kernel needs no Node on the Mac, a newer app never takes it
+ * away, and a rollback brings back the old kernel with its own.
+ */
+export const RUNTIME_NODE = join("runtime", "node");
+/** Claude's tool inside the kernel's modules, for the Macs Studio is packaged for. */
+const BUNDLED_CLAUDE = join("node_modules", "@anthropic-ai", "claude-agent-sdk-darwin-arm64", "claude");
+
 export interface ServiceToolPath {
   /** The plist's PATH: the dirs holding `SERVICE_TOOLS`, `RUN_CHECK_TOOLS` and `CLAUDE_CLI_TOOLS` in the installer's PATH order, then `LAUNCHD_DEFAULT_PATH`, no dir twice. */
   readonly path: string;
@@ -223,20 +232,24 @@ function isExecutableFile(path: string): boolean {
  * which a plist value refuses). Keeping only the found dirs, in the installer's
  * order, means a tool resolves in a session to the very file the installer's
  * shell resolves: any dir before its own is an installer dir that lacks it.
+ * `own` is where the kernel itself brings a tool, used for one that isn't on the
+ * installer's PATH: after the installer's dirs, so it never hides another.
  */
-export function resolveServiceToolPath(installerPath: string | undefined): ServiceToolPath {
+export function resolveServiceToolPath(installerPath: string | undefined, own: Readonly<Partial<Record<ResolvedTool, string>>> = {}): ServiceToolPath {
   const entries = (installerPath ?? "")
     .split(":")
     .filter((dir) => isAbsolute(dir) && !dir.split("/").includes("..") && !/[\r\n\0]/.test(dir));
   const found = {} as Record<ResolvedTool, string | null>;
   const at = new Set<number>();
+  const ownDirs: string[] = [];
   for (const tool of [...SERVICE_TOOLS, ...RUN_CHECK_TOOLS, ...CLAUDE_CLI_TOOLS]) {
     const index = entries.findIndex((dir) => isExecutableFile(join(dir, tool)));
-    found[tool] = index < 0 ? null : join(entries[index] as string, tool);
+    found[tool] = index < 0 ? (own[tool] ?? null) : join(entries[index] as string, tool);
     if (index >= 0) at.add(index);
+    else if (own[tool] !== undefined) ownDirs.push(dirname(own[tool]));
   }
   const dirs = [...at].sort((a, b) => a - b).map((i) => resolve(entries[i] as string));
-  for (const dir of LAUNCHD_DEFAULT_PATH.split(":")) dirs.push(dir);
+  dirs.push(...ownDirs, ...LAUNCHD_DEFAULT_PATH.split(":"));
   return { path: [...new Set(dirs)].join(":"), found };
 }
 
@@ -439,7 +452,7 @@ export interface ServiceDeps {
 export interface ServiceOptions {
   /** Defaults to `resolveDataDir(env, homeDir)`. Either way it is the plist's logs dir parent and its `STUDIO_DATA_DIR`, and the install copy goes under `<dataDir>/app/`. */
   readonly dataDir?: string;
-  /** Defaults to `process.execPath`. */
+  /** Defaults to the copy of the kernel's own Node (`RUNTIME_NODE`) when it brings one, else `process.execPath`. */
   readonly nodePath?: string;
   /**
    * The built kernel to copy: the dir holding `dist/daemon.js`, `package.json`,
@@ -724,8 +737,8 @@ export const INTERRUPTED_INSTALL_WARNING =
   "studio service: warning: an earlier service install was interrupted before its start check ended; if this one fails, it restores the kernel from before that install, not that install's unverified one";
 
 /**
- * Copy the built kernel at `sourceRoot` (`dist/`, `package.json` and every
- * `productionModules` entry) to `<appRoot>/<version>` (H07). Atomic: the copy
+ * Copy the built kernel at `sourceRoot` (`dist/`, `package.json`, every
+ * `productionModules` entry and a Node of its own, `RUNTIME_NODE`) to `<appRoot>/<version>` (H07). Atomic: the copy
  * is written to `<appRoot>/.<version>.<pid>.tmp` and renamed into place, so a
  * half-written copy is never used. An existing `<version>` dir (a same-version
  * reinstall) is renamed aside, the new one renamed in, then the old one
@@ -764,6 +777,7 @@ export function copyKernelApp(
       mkdirSync(dirname(join(tmp, module)), { recursive: true });
       copy(join(sourceRoot, module), join(tmp, module));
     }
+    if (existsSync(join(sourceRoot, RUNTIME_NODE))) copy(join(sourceRoot, dirname(RUNTIME_NODE)), join(tmp, dirname(RUNTIME_NODE)));
   } catch (err) {
     rmSync(tmp, { recursive: true, force: true });
     throw new ServiceError(`studio service: copying the kernel to ${target} failed: ${firstLine(err)}`);
@@ -861,9 +875,15 @@ export function installService(options: ServiceOptions = {}, deps: ServiceDeps =
   if (isSameOrInside(realOrResolved(sourceRoot), realOrResolved(appRoot))) {
     throw new ServiceError(`studio service: ${sourceRoot} is an installed copy; run service install from the kernel checkout`);
   }
-  const nodePath = options.nodePath ?? process.execPath;
+  const ownNode = existsSync(join(sourceRoot, RUNTIME_NODE));
+  const nodePath = options.nodePath ?? (ownNode ? join(appDir, RUNTIME_NODE) : process.execPath);
   // Rendered (and validated) before anything is written.
-  const tools = resolveServiceToolPath(env.PATH);
+  // A dir of an installed kernel in PATH is gone after the next install, so none is taken from there.
+  const shellPath = (env.PATH ?? "").split(":").filter((dir) => !isSameOrInside(resolve(dir), appRoot)).join(":");
+  const tools = resolveServiceToolPath(shellPath, {
+    ...(ownNode ? { node: join(appDir, RUNTIME_NODE) } : {}),
+    ...(ownNode && existsSync(join(sourceRoot, BUNDLED_CLAUDE)) ? { claude: join(appDir, BUNDLED_CLAUDE) } : {}),
+  });
   const content = renderPlist({ nodePath, daemonPath: join(appDir, "dist", "daemon.js"), dataDir, env, path: tools.path });
   const warning = versionManagerWarning(nodePath, r.homeDir);
   if (warning !== undefined) r.warn(warning);
