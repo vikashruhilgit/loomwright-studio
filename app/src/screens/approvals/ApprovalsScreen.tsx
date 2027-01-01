@@ -1229,7 +1229,7 @@ function ApprovalDetail({
   );
 
   return (
-    <section className="approvals-detail" aria-labelledby={titleId} data-testid="approval-detail" data-approval-id={a.id} ref={sectionRef} tabIndex={-1}>
+    <section className="approvals-detail" aria-labelledby={titleId} data-testid="approval-detail" data-approval-id={a.id} data-waits={pending ? "" : undefined} ref={sectionRef} tabIndex={-1}>
       <header className="approvals-head">
         <h2 className="approvals-title" id={titleId} data-testid="approval-action">
           {email === undefined ? (access?.title ?? actionTitle(a)) : emailHeading(a, email)}
