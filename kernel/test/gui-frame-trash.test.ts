@@ -10,6 +10,7 @@ import { SHARED_DIR, TIMEOUT_MS } from "../src/gui/frame-ask.js";
 import { createFrameLibraryRoutes } from "../src/gui/frame-library.js";
 import type { FrameItem, FrameLibraryView } from "../src/gui/frame-library.js";
 import { COUNT_LIMITS } from "../src/gui/frame-sizes.js";
+import { makingOf } from "../src/gui/frame-make.js";
 import { START_UNTIL_MS } from "../src/gui/frame-trash.js";
 import { NO_REF, appendEvent } from "../src/loop/internal.js";
 import { events, loopEnv } from "./loop-helpers.js";
@@ -185,6 +186,59 @@ describe("a delete", () => {
     installed(undefined, "0.4.0");
     await project("Empty");
     expect(why(await removeShown("Red umbrella", "Empty"))).toEqual([[`project:${film}`, "being_made"]]);
+  });
+
+  /** What Studio noted of a still it makes or made itself (D341). */
+  const making = (name: string, status: string, changed = NOW): void => void env.store.prepare("INSERT INTO frame_makes (idea, status, name, message, started_at, changed_at) VALUES ('a mug', ?, ?, 'Grok stopped', ?, ?)").run(status, name, changed, changed);
+  const justNow = (name: string, when = NOW): void => utimesSync(at(SHARED_DIR, "frame-work", name, "v1.png"), new Date(when), new Date(when));
+
+  it("leaves what Studio itself is working on, whatever Frame says of it and however old its files are", async () => {
+    made(SHARED_DIR, thing("mug"), thing("cat", { who: "working" }), thing("dog"), thing("odd", { type: null }));
+    making("mug", "looking");
+    making("cat", "making");
+    making("odd", "making");
+    expect((await removeShown("mug", "cat", "dog")).body).toMatchObject({ deleted: ["made:photo:dog"], failed: [MUG, "made:photo:cat"].map((item) => ({ item, error: "being_made", message: "it's being made right now. Try again when that has finished" })) });
+    expect(why(await remove([THING("made:unknown:odd")]))).toEqual([["made:unknown:odd", "being_made"]]);
+    expect(trash()).toEqual(["dog"]);
+    // A film's own still with that name is another thing.
+    const film = await project("Red umbrella");
+    made("red-umbrella", thing("mug"));
+    expect((await remove([THING(`in:${film}:photo:mug`)])).body).toMatchObject({ failed: [] });
+    expect(makingOf(env.store, "mug")).toMatchObject({ status: "looking" });
+  });
+
+  it("looks again right before the move whether Studio has begun on it", async () => {
+    made(SHARED_DIR, thing("mug", { who: "working" }));
+    making("mug", "failed");
+    let asks = 0;
+    const killSwitch = { state: () => {
+      if (++asks === 2) env.store.prepare("UPDATE frame_makes SET status = 'making'").run();
+      return { engaged: false };
+    } };
+    const route = routes.find((r) => r.path === "/frame/library/delete") as ContributedRoute;
+    const answer = await route.handler({ params: {}, query: {}, body: { items: [THING(MUG)] }, store: env.store, now: env.now, killSwitch, caller: { client: "app" } } as unknown as ContributedRouteRequest);
+    expect(asks).toBe(2);
+    expect([why(answer), trash()]).toEqual([[[MUG, "being_made"]], []]);
+  });
+
+  it("takes a still at once whose making has ended, unless something changed since, or Studio was stopped in the middle", async () => {
+    const names = ["failed", "stopped", "done", "lost", "later", "elsewhere"];
+    made(SHARED_DIR, ...names.map((n) => thing(n, { who: "working", changed: "2027-01-01T09:58:00Z" })));
+    for (const n of names) justNow(n, "2027-01-01T09:58:00Z");
+    for (const n of ["failed", "stopped", "done", "lost"]) making(n, n, "2027-01-01T09:59:00.000Z");
+    making("later", "failed", "2027-01-01T09:57:00.000Z");
+    expect(why(await removeShown(...names)).map(([id]) => id)).toEqual(["made:photo:lost", "made:photo:later", "made:photo:elsewhere"]);
+    expect(trash()).toEqual(["done", "failed", "stopped"]);
+  });
+
+  it("lets a new still with the same name begin without what was said of the deleted one", async () => {
+    made(SHARED_DIR, thing("mug"));
+    making("mug", "failed");
+    expect(makingOf(env.store, "mug")).toMatchObject({ message: "Grok stopped" });
+    await removeShown("mug");
+    expect(makingOf(env.store, "mug")).toBeNull();
+    // What was made stays on record.
+    expect(env.store.prepare("SELECT status, message FROM frame_makes").all()).toEqual([{ status: "failed", message: "Grok stopped" }]);
   });
 
   it("asks again when what was shown isn't so any more", async () => {

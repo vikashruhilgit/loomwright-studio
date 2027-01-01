@@ -5,6 +5,7 @@ import { asSentence } from "../../components/Failure/failure-model";
 import type { Told } from "../../components/Failure/failure-model";
 import { send } from "../loomwright/cockpit-api";
 import { replyFailed } from "../schedules/model";
+import { titleOfItem } from "./Tile";
 import type { Selecting } from "./useSelecting";
 
 /** How many things the kernel takes in one request. */
@@ -59,7 +60,7 @@ export function useTogether(api: StudioBridge, selecting: Selecting, reload: () 
       failed.push(...reply.body.failed);
       rest = rest.slice(AT_ONCE);
     }
-    const names = new Map(items.map((i) => [i.id, i.name]));
+    const names = new Map(items.map((i) => [i.id, titleOfItem(i)]));
     if (failed.length > 0) setLeft({ did, of: items.length, things: failed.map((f) => ({ name: names.get(f.item) ?? f.item, why: f.message })) });
     // One thing moved by its own list leaves the selection as it was.
     if (items.some((i) => selecting.ids.has(i.id))) selecting.only([...failed.map((f) => f.item), ...rest.map((i) => i.id)]);

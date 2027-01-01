@@ -7,7 +7,7 @@ import { Dialog } from "../../components/Dialog/Dialog";
 import { FailureText } from "../../components/Failure/Failure";
 import { Glyph } from "./glyphs";
 import { sizeWords, totalOf } from "./size";
-import { count } from "./Tile";
+import { count, titleOfItem } from "./Tile";
 import type { Selecting } from "./useSelecting";
 import type { Left, Together } from "./useTogether";
 
@@ -19,7 +19,7 @@ export function deleteWords(items: readonly FrameItem[], inside?: "film" | "seri
   const kindOf = (i: FrameItem): string => (i.kind === "series" ? "series" : "film");
   if (going.length === 0) {
     return {
-      title: one === undefined ? `Take ${items.length} things off the list?` : `Take ${one.name} off the list?`,
+      title: one === undefined ? `Take ${items.length} things off the list?` : `Take ${titleOfItem(one)} off the list?`,
       lines: [one === undefined ? "Their folders are already missing from your computer. Nothing else changes." : "Its folder is already missing from your computer. Nothing else changes."],
       press: "Take off the list",
     };
@@ -27,16 +27,16 @@ export function deleteWords(items: readonly FrameItem[], inside?: "film" | "seri
   const lines: string[] = [];
   for (const i of going.filter((g) => g.id.startsWith("project:"))) {
     const made = i.inside?.made;
-    if (made === 0) lines.push(one === undefined ? `The ${kindOf(i)} ${i.name} is empty.` : "It’s empty.");
-    else lines.push(`${one === undefined ? `The ${kindOf(i)} ${i.name} goes with everything in it` : "Everything in it goes too"}${made === undefined ? "" : `: ${count(made, "thing", "things")}`}.`);
+    if (made === 0) lines.push(one === undefined ? `The ${kindOf(i)} ${titleOfItem(i)} is empty.` : "It’s empty.");
+    else lines.push(`${one === undefined ? `The ${kindOf(i)} ${titleOfItem(i)} goes with everything in it` : "Everything in it goes too"}${made === undefined ? "" : `: ${count(made, "thing", "things")}`}.`);
   }
   const approved = going.reduce((n, i) => n + i.approved, 0);
   if (approved > 0) lines.push(one !== undefined && one.inside === null ? "You had approved it." : `You had approved ${approved} of them.`);
   if (inside !== undefined) lines.push(one === undefined ? `Where the ${inside} uses them, they will be missing.` : `Where the ${inside} uses it, it will be missing.`);
   const size = sizeWords(totalOf(going));
   lines.push(`${going.length === 1 && gone.length === 0 ? "It goes" : "They go"} to the Trash${size === "" ? "" : `, ${size}`}. You can take ${going.length === 1 && gone.length === 0 ? "it" : "them"} back out until you empty it, and only then is the space free again.`);
-  if (gone.length > 0) lines.push(`${gone.map((g) => g.name).join(", ")} ${gone.length === 1 ? "is" : "are"} only taken off the list: the folder is already missing.`);
-  return { title: one === undefined ? `Delete ${items.length} things?` : `Delete ${one.id.startsWith("project:") ? `the ${kindOf(one)} ` : ""}${one.name}?`, lines, press: "Move to Trash" };
+  if (gone.length > 0) lines.push(`${gone.map(titleOfItem).join(", ")} ${gone.length === 1 ? "is" : "are"} only taken off the list: the folder is already missing.`);
+  return { title: one === undefined ? `Delete ${items.length} things?` : `Delete ${one.id.startsWith("project:") ? `the ${kindOf(one)} ` : ""}${titleOfItem(one)}?`, lines, press: "Move to Trash" };
 }
 
 function LeftOver({ left, onClose }: { readonly left: Left; readonly onClose: () => void }) {

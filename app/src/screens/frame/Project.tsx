@@ -8,7 +8,7 @@ import { replyFailed } from "../schedules/model";
 import { missingWords } from "./Library";
 import { SelectionBar } from "./SelectionBar";
 import { sizeWords, totalOf } from "./size";
-import { Tile } from "./Tile";
+import { Tile, titleOfItem } from "./Tile";
 import { LIBRARY_HASH } from "./useHash";
 import { useSelecting } from "./useSelecting";
 import { useTogether } from "./useTogether";
@@ -19,7 +19,7 @@ export function Project({ api, pollMs, id }: { readonly api: StudioBridge; reado
   const { read, reload } = usePolledRead<FrameInsideResponse>(`frame-project-${id}`, () => send(api, { method: "GET", path: "/frame/projects/:id", params: { id } }), () => false, pollMs);
   const inside = read.lastOk;
   const note = inside === undefined ? null : inside.gone ? "Its folder is missing from your computer." : missingWords(inside.made, "");
-  const list = [...(inside?.items ?? [])].sort((a, b) => (b.at ?? "").localeCompare(a.at ?? "") || a.name.localeCompare(b.name));
+  const list = [...(inside?.items ?? [])].sort((a, b) => (b.at ?? "").localeCompare(a.at ?? "") || titleOfItem(a).localeCompare(titleOfItem(b)));
   const selecting = useSelecting(list.map((i) => i.id));
   const together = useTogether(api, selecting, reload);
   const size = sizeWords(totalOf(list));

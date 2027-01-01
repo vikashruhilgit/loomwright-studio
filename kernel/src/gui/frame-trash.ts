@@ -23,12 +23,14 @@ import type { Store } from "../store/store.js";
 import { SHARED_DIR, isObject, isRealDir } from "./frame-ask.js";
 import type { FrameAskDeps, FrameDesk } from "./frame-ask.js";
 import type { Made, ProjectRow } from "./frame-library.js";
+import { letGoOf, studioAtWork } from "./frame-make.js";
 import { countFolder } from "./frame-sizes.js";
 import { THING_NAME } from "./frame-thing.js";
 
 /** How many things one press may name. */
 export const MOST_AT_ONCE = 200;
-/** A thing the AI has to go on with, whose files changed this lately, is being made now. Left longer, it can be deleted. */
+/** A thing the AI has to go on with, whose files changed this lately, is being made now. Left longer, it can be deleted.
+ *  What Studio makes itself it knows better (`studioAtWork`): that stays as long as it is at work, and can go right after. */
 export const STILL_BEING_MADE_MS = 30 * 60_000;
 /**
  * A delete starts on no further thing after this. What it began can still take one answer of Frame's (`TIMEOUT_MS`) and
@@ -96,6 +98,7 @@ class Refusal extends Error {
 const NOT_THERE = new Refusal("item_not_found", "it isn't there any more");
 const CHANGED = new Refusal("changed", "it changed since you were asked. Look at it again first");
 const LINKED = new Refusal("linked", "its folder, or one on the way to it, is a link");
+const BEING_MADE = new Refusal("being_made", "it's being made right now. Try again when that has finished");
 const NO_TIME = new Refusal("no_time", "there was no time left for it. Delete it again");
 const STOPPED = new Refusal("kill_switch_engaged", "everything is stopped: nothing is deleted until you resume");
 
@@ -117,6 +120,9 @@ const look = (path: string): Stats | null => {
     throw err;
   }
 };
+
+/** The name of a thing in the folder that Studio makes things in (D341), from its folder's steps. */
+const madeHere = (steps: readonly string[]): string | null => (steps.length === 4 && steps[1] === SHARED_DIR && steps[2] === "frame-work" ? (steps[3] ?? null) : null);
 
 /** Something is there, and it isn't what was named. What can't be looked at isn't said to be another. */
 function isOther(path: string, was: Started): boolean {
@@ -158,10 +164,12 @@ export function createFrameTrash(deps: FrameAskDeps, desk: FrameTrashDesk) {
     return at === null ? null : { path, at };
   }
 
-  const trashed = (store: Store, started: number, { item, name, kind, project }: Started, at: string): void =>
+  const trashed = (store: Store, started: number, { item, name, kind, folder, project }: Started, at: string): void =>
     store.transaction(() => {
       if (project === null) store.prepare("DELETE FROM frame_filed WHERE thing = ?").run(item);
       else store.prepare("DELETE FROM frame_projects WHERE id = ?").run(project.id);
+      const own = madeHere(folder.split("/"));
+      if (own !== null) letGoOf(store, own);
       appendEvent(store, "frame_trashed", NO_REF, { started, item, name, kind, project }, at);
     });
   const notTrashed = (store: Store, started: number, { item, name, kind }: Started, reason: string, at: string): void => {
@@ -270,13 +278,20 @@ export function createFrameTrash(deps: FrameAskDeps, desk: FrameTrashDesk) {
     const { item } = shown;
     const { project, steps, name, kind } = target;
     if (target.approved !== shown.approved || target.made !== shown.made) throw CHANGED;
+    const own = madeHere(steps);
+    const busy = (): boolean => own !== null && studioAtWork(store, own).now;
+    if (busy()) throw BEING_MADE;
     if (target.working !== null && !shown.gone) {
       const files = await countFolder(home, steps);
       const last = Math.max(target.working.changed, files?.newest ?? 0);
-      if (req.now().getTime() - last < STILL_BEING_MADE_MS) throw new Refusal("being_made", "it's being made right now. Try again when that has finished");
+      const ended = own === null ? null : studioAtWork(store, own).ended;
+      // Nothing changed since Studio's own work on it ended: Frame only waits for a next step.
+      const left = ended !== null && Math.floor(last) <= ended;
+      if (!left && req.now().getTime() - last < STILL_BEING_MADE_MS) throw BEING_MADE;
     }
     // From here to the end nothing is waited for, so what is checked is what is moved.
     if (req.killSwitch?.state().engaged !== false) throw STOPPED;
+    if (busy()) throw BEING_MADE;
     const found = folderAt(steps);
     if ((found === null) !== shown.gone) throw found === null && project === null ? NOT_THERE : CHANGED;
     const at = req.now().toISOString();
