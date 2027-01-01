@@ -19,7 +19,10 @@ interface Play {
   kernel?: boolean;
   sessions?: (number | undefined)[];
   onUnpack?: () => void;
+  onInstalled?: () => void;
   onSleep?: () => void;
+  /** How many times an install from before is still found. */
+  installing?: number;
 }
 
 function play(mac: Play): { readonly setup: MacSetup; readonly did: string[]; readonly told: MacSetupState[]; readonly steps: () => string[]; readonly saved: () => SavedMacSetup; readonly asked: () => number } {
@@ -57,6 +60,12 @@ function play(mac: Play): { readonly setup: MacSetup; readonly did: string[]; re
       async install() {
         did.push("install");
         return or(mac.install ?? { ok: true });
+      },
+      async installing() {
+        if ((mac.installing ?? 0) === 0) return false;
+        mac.installing = (mac.installing ?? 0) - 1;
+        if (mac.installing === 0) mac.onInstalled?.();
+        return true;
       },
       clean: async () => void did.push("clean"),
       async sessions() {
@@ -144,6 +153,20 @@ describe("the first start", () => {
     expect(await silent.setup.get()).toMatchObject({ step: "failed", failure: { code: "kernel_no_answer", when: new Date(ANSWERS_WITHIN_MS).toISOString() } });
   });
 
+  it("waits for the install that goes on from before, and doesn't ask for a second one", async () => {
+    const mac: Play = { saved: { yes: true }, installing: 3, kernel: true, onInstalled: () => (mac.installed = { ours: true, version: NEW }) };
+    const { setup, did, steps } = play(mac);
+    await setup.begin();
+    expect(steps()).toEqual(["starting", "starting", "missing"]);
+    expect(did).toEqual(["clean"]);
+  });
+
+  it("asks again when that one ended without a kernel", async () => {
+    const { setup, steps } = play({ saved: { yes: true }, installing: 2 });
+    await setup.begin();
+    expect(steps()).toEqual(["starting", "checking", "ready"]);
+  });
+
   it("is never drawn where a kernel is there already, or where it can't be told", async () => {
     for (const mac of [{ installed: OURS }, { installed: OWN }, { installed: "unknown" }, { kernel: true }] as const) {
       const { setup, told } = play(mac);
@@ -174,6 +197,21 @@ describe("a later DMG", () => {
     await setup.update.start();
     expect(did).toEqual(["clean", "unpack", "install", "clean"]);
     expect(setup.update.state()).toEqual({ state: "none" });
+  });
+
+  it("never installs beside an install that goes on from before: it waits, and then there is nothing left to do", async () => {
+    const mac: Play = { installed: OURS, kernel: true, installing: 3, onInstalled: () => (mac.installed = { ours: true, version: NEW }) };
+    const { setup, did } = await begun(mac);
+    await setup.update.start();
+    expect(mac.installing).toBe(0);
+    expect(did).toEqual(["clean", "clean"]);
+    expect(setup.update.state()).toEqual({ state: "none" });
+  });
+
+  it("changes the kernel after an install from before that failed", async () => {
+    const { setup, did } = await begun({ installed: OURS, kernel: true, installing: 2 });
+    await setup.update.start();
+    expect(did).toEqual(["clean", "unpack", "install", "clean"]);
   });
 
   it("doesn't take a kernel that gives no answer for one in which nothing runs", async () => {

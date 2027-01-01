@@ -39,6 +39,8 @@ export interface MacSteps {
   unpack(progress: (percent: number) => void, stopped: () => boolean): Promise<Unpacked>;
   /** Runs the unpacked kernel's own `service install`. It goes on when Studio is quit. */
   install(): Promise<Installed>;
+  /** Whether an install that an earlier Studio began still goes on. */
+  installing(): Promise<boolean>;
   /** Removes what `unpack` made. */
   clean(): Promise<void>;
   /** One answer for both questions, whether the kernel runs and what runs in it, so that neither is taken for the other. */
@@ -96,6 +98,11 @@ export function createMacSetup({ mac, tell, quit, log, sleep, now }: MacSetupDep
     at({ step: "failed", failure: { why, code, when: new Date(now()).toISOString(), ...(said === undefined || said === "" ? {} : { said }) } });
   };
 
+  /** Two installs at once would undo each other's steps, and only this keeps them apart when Studio was quit in the middle of one. */
+  async function afterEarlier(): Promise<void> {
+    while (await mac.installing()) await sleep(ASK_EVERY_MS);
+  }
+
   async function ready(): Promise<void> {
     at({ step: "checking" });
     const reading = await mac.read();
@@ -144,7 +151,13 @@ export function createMacSetup({ mac, tell, quit, log, sleep, now }: MacSetupDep
       return at({ step: "move", from });
     }
     await mac.clean();
-    const [installed, saved] = [await mac.installed(), await mac.saved()];
+    const saved = await mac.saved();
+    if (saved.yes === true && (await mac.installing())) {
+      log("the install from before still goes on");
+      at({ step: "starting" });
+      await afterEarlier();
+    }
+    const installed = await mac.installed();
     keepsOwn = saved.keep_own === true;
     if (installed === "none") {
       // One that somebody started by hand.
@@ -194,6 +207,13 @@ export function createMacSetup({ mac, tell, quit, log, sleep, now }: MacSetupDep
     inKernel = false;
     const stopped = (): boolean => stopAsked;
     changing = { state: "copying", percent: 0 };
+    await afterEarlier();
+    const now = await mac.installed();
+    if (typeof now === "object" && now.ours && now.version === mac.version) {
+      other = undefined;
+      return log("the new kernel was put in by the install from before");
+    }
+    if (stopped()) return;
     const unpacked = await mac.unpack((percent) => (changing = { state: "copying", percent: Math.floor(percent) }), stopped);
     if (stopped()) return;
     if (unpacked !== "ok") {

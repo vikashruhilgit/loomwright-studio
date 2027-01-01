@@ -1,13 +1,14 @@
 // What the first start reads from a Mac and how it unpacks the archive. The install itself runs on GitHub's Mac
 // (`.github/workflows/mac-dmg.yml`).
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { macKernelPlace } from "../kernel-place";
-import { agentOf, cameWith, kernelOf, placeOf, sessionsAt, unpack } from "./mac";
+import { agentOf, cameWith, installsIn, kernelOf, placeOf, sessionsAt, unpack } from "./mac";
 
 let dir: string;
 beforeEach(() => (dir = mkdtempSync(join(tmpdir(), "studio-mac-"))));
@@ -34,6 +35,31 @@ describe("the kernel macOS starts", () => {
     expect(kernelOf(agentOf(plist("/opt/homebrew/bin/node", "/h/app/0.0.0/dist/daemon.js"))!)).toEqual({ ours: false, version: "0.0.0" });
     expect(kernelOf(agentOf(plist("/bin/other"))!)).toEqual({ ours: false, version: undefined });
     for (const json of ["", "null", "{}", plist(1)]) expect(agentOf(json)).toBeUndefined();
+  });
+});
+
+describe("an install that goes on from before", () => {
+  const SETTINGS = "/Users/someone/Library/Application Support/Loomwright Studio";
+
+  it("is found by the folder it was unpacked to", () => {
+    const install = `${SETTINGS}/new-kernel-a1/runtime/node ${SETTINGS}/new-kernel-a1/dist/cli/index.js service install`;
+    expect(installsIn(SETTINGS, `/sbin/launchd\n${install}\n`)).toBe(true);
+    for (const other of ["", "/opt/homebrew/bin/node dist/cli/index.js service install", `grep ${install}`, `${SETTINGS}/new-kernel-a1/runtime/node -v`]) expect(installsIn(SETTINGS, other)).toBe(false);
+  });
+
+  it.skipIf(process.platform === "win32")("is seen in this computer's own list", async () => {
+    const folder = mkdtempSync(join(dir, "new-kernel-"));
+    const program = join(folder, "node");
+    symlinkSync(process.execPath, program);
+    const child = spawn(program, ["-e", "setInterval(() => {}, 1000)", "x", "service", "install"], { stdio: "ignore" });
+    try {
+      await once(child, "spawn");
+      await expect.poll(() => installsIn(dir, execFileSync("/bin/ps", ["-xwwo", "command="], { encoding: "utf8", maxBuffer: 32 * 1024 ** 2 }))).toBe(true);
+    } finally {
+      child.kill();
+      await once(child, "exit");
+    }
+    expect(installsIn(dir, execFileSync("/bin/ps", ["-xwwo", "command="], { encoding: "utf8", maxBuffer: 32 * 1024 ** 2 }))).toBe(false);
   });
 });
 

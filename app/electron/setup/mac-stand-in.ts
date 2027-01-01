@@ -63,6 +63,7 @@ export async function playedMac(file: string): Promise<MacSteps> {
         if (install !== undefined) return install;
       }
     },
+    installing: async () => false,
     clean: async () => undefined,
     async sessions() {
       const { kernel, sessions } = await now();

@@ -40,6 +40,10 @@ export async function sessionsAt(place: KernelPlace, count: (port: number, token
   return token === undefined ? undefined : count(found.port, token);
 }
 
+/** Whether `running`, every program of this account by its command, has an install from a kernel that Studio unpacked in `userData`. */
+export const installsIn = (userData: string, running: string): boolean =>
+  running.split("\n").some((command) => command.startsWith(join(userData, UNPACKED)) && command.includes(" service install"));
+
 export interface CameWith {
   readonly archive: string;
   readonly sha256: string;
@@ -85,7 +89,7 @@ export function kernelOf({ program: [node, daemon] }: Agent): Exclude<InstalledK
 
 const exit = (command: string, args: readonly string[], env?: NodeJS.ProcessEnv): Promise<{ readonly code: number | null; readonly out: string }> =>
   new Promise((done) => {
-    execFile(command, [...args], { encoding: "utf8", timeout: 20_000, ...(env === undefined ? {} : { env }) }, (err, stdout) => done({ code: err === null ? 0 : typeof err.code === "number" ? err.code : null, out: stdout }));
+    execFile(command, [...args], { encoding: "utf8", timeout: 20_000, maxBuffer: 32 * 1024 ** 2, ...(env === undefined ? {} : { env }) }, (err, stdout) => done({ code: err === null ? 0 : typeof err.code === "number" ? err.code : null, out: stdout }));
   });
 
 const isProgram = (path: string): Promise<boolean> => access(path, constants.X_OK).then(() => true, () => false);
@@ -215,6 +219,9 @@ export function macSteps(deps: {
       if (code === 0) return { ok: true };
       const said = (await readFile(words, "utf8").catch(() => "")).trim();
       return { ok: false, said: said.split("\n").slice(-SAID_LINES).join("\n") };
+    },
+    async installing() {
+      return installsIn(deps.userData, (await exit("/bin/ps", ["-xwwo", "command="])).out);
     },
     async clean() {
       if (unpacked !== undefined) await rm(unpacked, { recursive: true, force: true });
