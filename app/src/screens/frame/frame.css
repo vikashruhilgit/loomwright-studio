@@ -744,8 +744,14 @@ button.frame-tile-art:hover {
   cursor: text;
   transition: background 0.18s;
 }
-.frame-say [data-gone]:not(:focus) {
+.frame-say [data-gone]:not(:focus, :focus-within) {
   display: none;
+}
+.frame-say small {
+  display: block;
+  margin-top: var(--space-2);
+  font: 500 15px/1.5 var(--font-sans);
+  letter-spacing: 0;
 }
 .frame-say::first-letter {
   text-transform: uppercase;
