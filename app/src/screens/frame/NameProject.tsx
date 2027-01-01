@@ -54,7 +54,7 @@ export function NameProject({ api, kind, onDone, onCancel }: { readonly api: Stu
           </li>
         ))}
       </ul>
-      <p className="frame-quiet">All of this is kept in a folder of its own. Nothing from another film or series gets in unless you copy it here.</p>
+      <p className="frame-quiet">All of this is kept in a folder of its own. Nothing from another film or series gets in.</p>
     </NameDialog>
   );
 }
