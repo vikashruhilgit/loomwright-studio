@@ -25,6 +25,15 @@ describe("what of its maker is in a DMG", () => {
     expect(found.join()).not.toContain(key);
   });
 
+  it("finds a key wherever it is in a big file, also where two pieces meet", () => {
+    const piece = 8 * 1024 * 1024;
+    for (const at of [10, piece - 20, piece * 2 - 1, piece * 2 + 100]) {
+      const bytes = Buffer.alloc(piece * 2 + 4096, " ");
+      bytes.write(`ghp_${"a".repeat(36)}`, at);
+      expect(privateIn("claude", bytes, [HOME])).toEqual(["claude has what looks like a GitHub token in it"]);
+    }
+  });
+
   it("code that only knows how a key begins is fine", () => {
     expect(find("dist/x.js", "/^sk-ant-/ ghp_ github_pat_ xoxb- sk-ant-api03-example")).toEqual([]);
   });

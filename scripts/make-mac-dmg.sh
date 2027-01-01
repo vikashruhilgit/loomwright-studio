@@ -21,8 +21,17 @@ clean() {
   local status=$?
   trap - EXIT INT TERM HUP
   cd /
-  [ -z "$work" ] || rm -rf "$work"
+  [ -z "$work" ] || clear_out "$work"
   exit "$status"
+}
+
+# The check opens the DMG in this folder. Ended in the middle, it leaves it open, and then nothing in it can be removed.
+clear_out() {
+  local disk
+  for disk in "$1"/check-dmg-*/disk; do
+    [ ! -d "$disk" ] || hdiutil detach -quiet -force "$disk" 2>/dev/null || true
+  done
+  rm -rf "$1"
 }
 
 # A folder that a run left when it was ended the hard way. The name ends with that run's process.
@@ -30,7 +39,7 @@ clean_old() {
   local old
   for old in "$1"/build.*; do
     [ -d "$old" ] || continue
-    kill -0 "${old##*.}" 2>/dev/null || rm -rf "$old"
+    kill -0 "${old##*.}" 2>/dev/null || clear_out "$old"
   done
 }
 
@@ -129,7 +138,8 @@ main() {
     ${HTTPS_PROXY:+HTTPS_PROXY="$HTTPS_PROXY"} CSC_FOR_PULL_REQUEST=true \
     node app/scripts/package-mac-dmg.mjs --node "$node_file" --version "$version" --commit "$commit" --out "$out/$name.dmg" >"$work/build.log" 2>&1; then
     cp "$work/build.log" "$cache/last-failure.log"
-    tail -n 25 "$work/build.log" >&2
+    # Without the inside of a program that crashed: it is long, and hides what the program said first.
+    grep -vE '^ *[0-9]+: 0x[0-9a-f]+ ' "$work/build.log" | tail -n 25 >&2
     stop "a step of the build failed. Its last lines are above, and all of them are in $cache/last-failure.log." "Run this again. If it fails at the same place, show Claude that file."
   fi
   rm -f "$cache/last-failure.log"
