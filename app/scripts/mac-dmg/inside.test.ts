@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -23,6 +23,19 @@ describe("what of its maker is in a DMG", () => {
     const found = find("dist/x.js", `const k = "${key}"`);
     expect(found).toEqual([`dist/x.js has what looks like ${what} in it`]);
     expect(found.join()).not.toContain(key);
+  });
+
+  // The names are written out in `inside.mjs`, which runs without the kernel. A file the kernel renames fails here.
+  it.each([
+    ["store/store.ts", "DB_FILENAME"],
+    ["store/lock.ts", "LOCK_DB_FILENAME"],
+    ["store/lock.ts", "LOCK_PID_FILENAME"],
+    ["kernel.ts", "API_INFO_FILENAME"],
+    ["service/build-config.ts", "BUILD_CONFIG_FILENAME"],
+  ])("finds the kernel's own file by the name in %s, %s", (source, constant) => {
+    const text = readFileSync(join(import.meta.dirname, "../../../kernel/src", source), "utf8");
+    const name = new RegExp(`export const ${constant} = "([^"]+)"`).exec(text)?.[1] ?? "";
+    expect(find(`somewhere/${name}`, "")).toEqual([`somewhere/${name} doesn't belong in a build`]);
   });
 
   it("code that only knows how a key begins is fine", () => {
