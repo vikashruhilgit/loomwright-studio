@@ -42,7 +42,7 @@ export async function sessionsAt(place: KernelPlace, count: (port: number, token
 
 /** Whether `running`, every program of this account by its command, has an install from a kernel that Studio unpacked in `userData`. */
 export const installsIn = (userData: string, running: string): boolean =>
-  running.split("\n").some((command) => command.startsWith(join(userData, UNPACKED)) && command.includes(" service install"));
+  running.split("\n").some((command) => command.startsWith(posix.join(userData, UNPACKED)) && command.includes(" service install"));
 
 export interface CameWith {
   readonly archive: string;
