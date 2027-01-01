@@ -124,7 +124,7 @@ export function FrameScreen({ pollMs = POLL_MS }: { readonly pollMs?: number }) 
         </div>
       </div>
       <p className="frame-idea" aria-live="polite">
-        “{kind.idea}” <span className="frame-quiet">Example</span>
+        “{kind.idea}” <span className="frame-quiet">Example, made with Grok</span>
       </p>
       <div className="frame-kinds" role="group" aria-label="What Frame makes">
         {KINDS.map((k) => (

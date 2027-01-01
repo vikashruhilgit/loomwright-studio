@@ -1,6 +1,6 @@
 # Frame in Studio: the plan
 
-**The owner chose start screen 1 on 2027-01-01 (D338), and the first pull request builds it. The Library and naming a project were drawn the same day and wait for their yes.** The page is [`frame.html`](../../mockups/frame.html). Its pictures were made on a Mac by a small 3D program, not by an AI, and its projects are made up.
+**The owner chose start screen 1 on 2027-01-01 (D338), and the first pull request builds it. The Library and naming a project were drawn the same day and wait for their yes.** The page is [`frame.html`](../../mockups/frame.html). Its projects are made up. Six of its pictures (the balloon, the boat, the street, Mira twice and Tomas) were made with Grok on 2027-01-01, with the owner's yes, through Frame's sending command. The others were drawn on a Mac by a small 3D program and are still to be replaced. Most of the pictures of the drawings below were taken before that.
 
 ## What the owner asked for
 
@@ -16,7 +16,7 @@ The first two designs were turned down. The start screen was four flat boxes of 
 | [2. The wall](start-2-light.webp) | The owner's own work fills the screen, with the idea bar over it | Best once there is a lot of work. Empty on the first day |
 | [3. The doors](start-3-light.webp) | Five tall pictures. One opens, and the idea is typed in it | The boldest. The owner's work is a click further away |
 
-Only the chosen example moves, and nothing moves when the Mac is set to reduce motion.
+Only the chosen example may move, and nothing moves when the Mac is set to reduce motion. The new examples are still pictures: their clips are still to be made.
 
 As built: [Frame installed](built-start.webp), [Frame missing](built-install.webp), [a series in the dark](built-series-dark.webp). Nothing can be made from it yet, so it has no box for an idea and says so.
 
@@ -85,7 +85,7 @@ Tried on 2027-01-01 with Frame's own code: two films with the same name, each wi
 | For | Needed in Frame | On 2027-01-01 |
 |---|---|---|
 | 2 and 3 | `status` and `show` in JSON, and an approval that takes the file's fingerprint | Being written |
-| 5 | The safe sending command, with Grok as one of several | Written. Tried on a stand-in only |
+| 5 | The safe sending command, with Grok as one of several | Written, not merged. Tried with Grok: six pictures of six, 21 to 32 seconds each, nothing private sent, the words passed on unchanged. Changes and clips not tried |
 | 6 | Asking an AI to change only the marked spot | A change made elsewhere can be checked and kept. Asking for it isn't there |
 | 8 | A reel: several short upright clips with words and sound, without a film's ten steps | Missing. Frame has single clips and whole films |
 | 9 | A series: episodes in one folder that share characters, places and a look, and a check that they still match | Missing. Episodes can share a folder, but each has its own list of characters |

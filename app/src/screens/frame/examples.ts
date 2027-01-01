@@ -1,14 +1,12 @@
 // The five things Frame makes, each with a finished example (D338). To change an example, put another picture under the
 // same name in `./examples/`: a still one, and a `-moves` one where it moves. `ratio` is the picture's width over its
-// height, and the frame takes that shape.
+// height, and the frame takes that shape. Grok made these on 2027-01-01, with the owner's yes and through Frame; its mark
+// stays on them.
 import balloon from "./examples/balloon.webp";
 import boat from "./examples/boat.webp";
-import boatMoves from "./examples/boat-moves.webp";
 import city from "./examples/city.webp";
-import cityMoves from "./examples/city-moves.webp";
 import mira from "./examples/mira.webp";
 import reel from "./examples/reel.webp";
-import reelMoves from "./examples/reel-moves.webp";
 import tomas from "./examples/tomas.webp";
 
 export type KindId = "still" | "moving" | "reel" | "film" | "series";
@@ -28,8 +26,8 @@ export interface Kind {
 
 export const KINDS: readonly Kind[] = [
   { id: "still", name: "Still", idea: "A striped balloon drifting over pink dunes at sunrise", ratio: 1.5, picture: balloon },
-  { id: "moving", name: "Moving", idea: "A paper boat rocking on the sea at sunset", ratio: 1.5, picture: boat, moves: boatMoves },
-  { id: "reel", name: "Reel", idea: "A girl waits under the last lamp as snow starts to fall", ratio: 0.5625, picture: reel, moves: reelMoves },
-  { id: "film", name: "Film", idea: "The night the last street lamp goes out", ratio: 2.2, picture: city, moves: cityMoves },
-  { id: "series", name: "Series", idea: "Mira keeps the last lamp in a dark city, one night per episode", ratio: 0.8, picture: mira, behind: [city, tomas] },
+  { id: "moving", name: "Moving", idea: "A paper boat rocking on the sea at sunset", ratio: 1.5, picture: boat },
+  { id: "reel", name: "Reel", idea: "A girl waits under the last lamp as snow starts to fall", ratio: 0.5625, picture: reel },
+  { id: "film", name: "Film", idea: "The night the last street lamp goes out", ratio: 16 / 9, picture: city },
+  { id: "series", name: "Series", idea: "Mira keeps the last lamp in a dark city, one night per episode", ratio: 2 / 3, picture: mira, behind: [reel, tomas] },
 ];
