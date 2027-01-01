@@ -73,3 +73,17 @@ test("a line that nobody can read any more is dropped without an error, and any 
     await app.close();
   }
 });
+
+test("an error after Studio has quit doesn't keep it from ending", async () => {
+  const app = await launchApp(kernel.env, profile);
+  const pid = app.process().pid ?? 0;
+  try {
+    await app.firstWindow();
+    // As the one seen in the wild: thrown once every window is gone, where a box would wait for an answer nobody can give.
+    await app.evaluate(({ app: electron }) => void electron.on("quit", () => { throw new RangeError("too late"); }));
+    void app.close().catch(() => undefined);
+    await expect.poll(() => alive(pid), { timeout: 20_000 }).toBe(false);
+  } finally {
+    if (alive(pid)) process.kill(pid, "SIGKILL");
+  }
+});
