@@ -103,7 +103,7 @@ describe("Install Frame", () => {
 });
 
 const said = (status: number, error: string) => ({ ok: false, status, body: { error, message: error } }) as never;
-const item = (id: string, kind: FrameItem["kind"], name: string, extra: Partial<FrameItem> = {}): FrameItem => ({ id, kind, name, folder: null, at: "2027-01-01T10:00:00.000Z", who: "done", picture: null, inside: null, gone: false, ...extra });
+const item = (id: string, kind: FrameItem["kind"], name: string, extra: Partial<FrameItem> = {}): FrameItem => ({ id, kind, name, folder: null, at: "2027-01-01T10:00:00.000Z", who: "done", picture: null, inside: null, gone: false, approved: 0, size: null, ...extra });
 const shelf = (extra: Partial<FrameLibraryResponse> = {}): FrameLibraryResponse => ({
   folders: [{ id: 1, name: "Blog" }, { id: 2, name: "Shop" }],
   items: [
@@ -112,6 +112,7 @@ const shelf = (extra: Partial<FrameLibraryResponse> = {}): FrameLibraryResponse 
     item("made:gif:cat", "moving", "cat", { who: "working" }),
   ],
   made: { state: "ok", version: "0.5.0", reason: null },
+  no_trash: null,
   ...extra,
 });
 const names = () => screen.queryAllByTestId("frame-item").map((i) => i.querySelector("strong")?.textContent);
@@ -187,7 +188,7 @@ describe("the Library", () => {
 
   it("puts a thing in a folder by dragging it, or from its own list", async () => {
     const fake = openLibrary(() => shelf());
-    fake.route("PUT /frame/library/place", () => ok({ item: "", folder: null }));
+    fake.route("PUT /frame/library/place", () => ok({ moved: [], failed: [] }));
     await waitFor(() => expect(names()).toHaveLength(3));
     const sent = () => fake.requestsTo("PUT /frame/library/place").map((r) => r.req.body);
     const dataTransfer = { setData: () => undefined, effectAllowed: "" };
@@ -198,12 +199,12 @@ describe("the Library", () => {
     fireEvent.dragStart(mug, { dataTransfer });
     fireEvent.dragOver(screen.getByRole("button", { name: /^Shop/ }), { dataTransfer });
     fireEvent.drop(screen.getByRole("button", { name: /^Shop/ }), { dataTransfer });
-    await waitFor(() => expect(sent()).toEqual([{ item: "made:photo:mug", folder: 2 }]));
+    await waitFor(() => expect(sent()).toEqual([{ items: ["made:photo:mug"], folder: 2 }]));
     fireEvent.change(screen.getByLabelText("Folder for cat"), { target: { value: "1" } });
     await waitFor(() => expect(sent()).toHaveLength(2));
     await waitFor(() => expect(screen.getByLabelText<HTMLSelectElement>("Folder for mug").disabled).toBe(false));
     fireEvent.change(screen.getByLabelText("Folder for mug"), { target: { value: "" } });
-    await waitFor(() => expect(sent().slice(1)).toEqual([{ item: "made:gif:cat", folder: 1 }, { item: "made:photo:mug", folder: null }]));
+    await waitFor(() => expect(sent().slice(1)).toEqual([{ items: ["made:gif:cat"], folder: 1 }, { items: ["made:photo:mug"], folder: null }]));
   });
 
   it("says when moving something is refused", async () => {

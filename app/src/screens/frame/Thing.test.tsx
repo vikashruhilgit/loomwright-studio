@@ -13,7 +13,7 @@ const version = (id: string, extra: Partial<FrameVersion> = {}): FrameVersion =>
 });
 const BLUE = version("v2", { sha: "b".repeat(64), faults: ["One red mug (it is blue)", "Odd: two handles"], seen: [{ text: "One red mug", unwanted: false, answer: "no", saw: "it is blue" }, { text: "Writing", unwanted: true, answer: "yes", saw: "" }] });
 const thing = (extra: Partial<FrameThing> = {}): FrameThing => ({ item: "made:photo:mug", name: "mug", kind: "still", project: null, words: "a red mug", versions: [version("v1"), BLUE], best: "v1", approved: null, finished: null, ...extra });
-const item = (id: string, kind: FrameItem["kind"], name: string, extra: Partial<FrameItem> = {}): FrameItem => ({ id, kind, name, folder: null, at: null, who: "done", picture: null, inside: null, gone: false, ...extra });
+const item = (id: string, kind: FrameItem["kind"], name: string, extra: Partial<FrameItem> = {}): FrameItem => ({ id, kind, name, folder: null, at: null, who: "done", picture: null, inside: null, gone: false, approved: 0, size: null, ...extra });
 const MADE: FrameLibraryResponse["made"] = { state: "ok", version: "0.5.0", reason: null };
 const said = (status: number, error: string) => ({ ok: false, status, body: { error, message: error } }) as never;
 
@@ -43,7 +43,7 @@ const sent = () => fake.requestsTo("POST /frame/approve").map((r) => r.req.body)
 describe("the Library's pictures", () => {
   it("shows a thing's picture, and its kind where there is none or it can't be shown", async () => {
     fake.route("GET /frame/picture/:key", (req: { params?: Record<string, unknown> }) => (req.params?.key === "gone" ? said(404, "picture_not_shown") : ok({ type: "image/png", data: "QUJD" })));
-    fake.route("GET /frame/library", () => ok({ folders: [], items: [item("made:photo:mug", "still", "mug", { picture: "lib-1" }), item("made:photo:cup", "still", "cup", { picture: "gone" }), item("made:photo:new", "still", "new", { who: "approved" })], made: MADE }));
+    fake.route("GET /frame/library", () => ok({ folders: [], items: [item("made:photo:mug", "still", "mug", { picture: "lib-1" }), item("made:photo:cup", "still", "cup", { picture: "gone" }), item("made:photo:new", "still", "new", { who: "approved" })], made: MADE, no_trash: null }));
     open("#/frame/library");
     const tile = async (name: string) => (await screen.findByText(name)).closest("li") as HTMLElement;
     await waitFor(async () => expect((await tile("mug")).querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,QUJD"));
@@ -54,7 +54,7 @@ describe("the Library's pictures", () => {
   });
 
   it("opens a thing and comes back to the same list, and opens nothing that has no page", async () => {
-    fake.route("GET /frame/library", () => ok({ folders: [], items: [item("made:photo:mug", "still", "mug"), item("made:film:short", "film", "short"), item("made:unknown:odd", "unknown", "odd", { who: "broken" }), item("project:7", "film", "lost", { who: null, gone: true })], made: MADE }));
+    fake.route("GET /frame/library", () => ok({ folders: [], items: [item("made:photo:mug", "still", "mug"), item("made:film:short", "film", "short"), item("made:unknown:odd", "unknown", "odd", { who: "broken" }), item("project:7", "film", "lost", { who: null, gone: true })], made: MADE, no_trash: null }));
     fake.route("GET /frame/thing", () => ok(thing()));
     open("#/frame/library");
     fireEvent.click(await screen.findByRole("button", { name: /^Stills/ }));
@@ -70,7 +70,7 @@ describe("the Library's pictures", () => {
   });
 
   it("opens a film to the things in it, and says why when Frame can't", async () => {
-    let now: FrameInsideResponse = { id: 7, kind: "film", name: "Red umbrella", gone: false, items: [item("in:7:photo:mira", "still", "mira")], made: MADE };
+    let now: FrameInsideResponse = { id: 7, kind: "film", name: "Red umbrella", gone: false, items: [item("in:7:photo:mira", "still", "mira")], made: MADE, no_trash: null };
     fake.route("GET /frame/projects/:id", () => ok(now));
     fake.route("GET /frame/thing", () => ok(thing({ name: "mira", project: { id: 7, name: "Red umbrella" } })));
     open("#/frame/library/project/7");

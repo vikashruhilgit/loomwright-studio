@@ -4,7 +4,8 @@
 //   POST   /frame/library/folders       {name}            a Library folder
 //   PUT    /frame/library/folders/:id   {name}
 //   DELETE /frame/library/folders/:id                     what was in it is in no folder again; nothing else changes
-//   PUT    /frame/library/place         {item, folder}    put one thing in a folder, or in none (`null`)
+//   PUT    /frame/library/place         {items, folder}   put things in a folder, or in none (`null`); it says which it couldn't
+//   POST   /frame/library/delete        move things to the computer's Trash: `./frame-trash.ts` (D342)
 //   POST   /frame/projects              {kind, name}      a film or series, with a folder of its own under `~/Frame`
 //   PUT    /frame/projects/:id          {name}            the name on show, never the folder on disk
 //   GET    /frame/projects/:id          {…, items, made}  what is in one film or series
@@ -13,6 +14,8 @@
 // Studio arranges and Frame makes (D338). Folders, names and order are rows in Studio's store. What was made is asked of
 // Frame's own `frame status --json`, one folder at a time: only the pictures it lists are read (D340). A Library folder isn't one on
 // disk, so putting something in it can't break a project.
+//
+// Each thing comes with the room it takes on the disk (`./frame-sizes.ts`, D342).
 //
 // Every change is the owner's: a session is refused. No path comes from a request or is taken from Frame's answer. A
 // project's folder is made once, under a name this file builds, and a link is never followed: neither `~/Frame` nor a
@@ -26,6 +29,10 @@ import { SHARED_DIR, answerOf, frameDesk, isObject, isRealDir } from "./frame-as
 import type { FrameAskDeps, FrameMade } from "./frame-ask.js";
 import { PictureShelf } from "./frame-pictures.js";
 import type { ListedPicture } from "./frame-pictures.js";
+import { FrameSizes, NO_COUNT } from "./frame-sizes.js";
+import type { FrameSize, SizeWanted } from "./frame-sizes.js";
+import { MOST_AT_ONCE, approvedItems, createFrameTrash, isApproved } from "./frame-trash.js";
+import type { FrameFailed } from "./frame-trash.js";
 import { THING_NAME, createFrameThingRoutes } from "./frame-thing.js";
 
 /** What is asked of Frame. A constant: nothing from a request is added. */
@@ -57,24 +64,31 @@ export interface FrameItem {
   readonly inside: { readonly made: number; readonly waiting: number } | null;
   /** Its folder on disk isn't there any more. */
   readonly gone: boolean;
+  /** How many approved things go if it goes: 1 or 0 for a thing of its own. */
+  readonly approved: number;
+  /** The room its whole folder takes. Null: it isn't counted yet, or a project's folder is missing. */
+  readonly size: FrameSize | null;
 }
 
 export interface FrameLibraryView {
   readonly folders: readonly { readonly id: number; readonly name: string }[];
   readonly items: readonly FrameItem[];
   readonly made: FrameMade;
+  /** Why nothing can be moved to the Trash on this computer. Null: it can. */
+  readonly no_trash: string | null;
 }
 
-interface ProjectRow {
+export interface ProjectRow {
   readonly id: number;
   readonly kind: FrameProjectKind;
   readonly name: string;
+  readonly name_key: string;
   readonly dir: string;
   readonly folder_id: number | null;
   readonly created_at: string;
 }
 
-interface Made {
+export interface Made {
   readonly name: string;
   readonly type: "photo" | "gif" | "clip" | "film" | null;
   readonly who: FrameWho;
@@ -115,6 +129,7 @@ const refused = (status: number, error: string, message: string): ContributedRou
 const INVALID = refused(400, "invalid_body", "that isn't something the Library can do");
 const INVALID_NAME = refused(400, "invalid_name", `a name has 1 to ${LONGEST_NAME} letters, on one line`);
 const NO_SESSION = refused(403, "session_refused", "the Library is the owner's to arrange: a session can't change it");
+const NO_CLI = refused(403, "owner_only", "only the owner moves something, in Studio's own window");
 const NO_FOLDER = refused(404, "folder_not_found", "that folder isn't there any more");
 const NO_ITEM = refused(404, "item_not_found", "that isn't in the Library any more");
 const FOLDER_TAKEN = refused(409, "name_taken", "you already have a folder with that name");
@@ -131,7 +146,7 @@ export function createFrameLibraryRoutes(deps: FrameAskDeps = {}): readonly Cont
   const { root, isThere, asker } = desk;
   const shelf = new PictureShelf();
 
-  const projects = (store: Store): readonly ProjectRow[] => store.prepare<[], ProjectRow>("SELECT id, kind, name, dir, folder_id, created_at FROM frame_projects ORDER BY id").all();
+  const projects = (store: Store): readonly ProjectRow[] => store.prepare<[], ProjectRow>("SELECT id, kind, name, name_key, dir, folder_id, created_at FROM frame_projects ORDER BY id").all();
   const hasFolder = (store: Store, id: number): boolean => store.prepare("SELECT 1 FROM frame_folders WHERE id = ?").get(id) !== undefined;
   const taken = (store: Store, table: "frame_folders" | "frame_projects", name: string, but = 0): boolean => store.prepare(`SELECT 1 FROM ${table} WHERE name_key = ? AND id <> ?`).get(keyOf(name), but) !== undefined;
 
@@ -147,9 +162,27 @@ export function createFrameLibraryRoutes(deps: FrameAskDeps = {}): readonly Cont
   /** The keys of a folder's pictures, in the order of its things. */
   const picturesOf = (dir: string, list: readonly Made[]): readonly (string | null)[] =>
     shelf.put(`folder:${dir}`, list.map((m): ListedPicture | null => (m.picture === null || m.type === null || !THING_NAME.test(m.name) ? null : { dir, folder: `${m.type === "film" ? "stories" : "frame-work"}/${m.name}`, file: m.picture, mark: m.changed ?? "", sha: null })));
-  const itemOf = (m: Made, picture: string | null, folder: number | null, project?: number): FrameItem => ({ id: thingId(m, project), kind: m.type === null ? "unknown" : KIND_OF[m.type], name: m.name, folder, at: m.changed, who: says(m), picture, inside: null, gone: false });
+  const bin = createFrameTrash(deps, { ...desk, madeIn, thingId });
+  const sizes = new FrameSizes(desk.home);
+  const markOf = (list: readonly Made[]): string => JSON.stringify(list.map((m) => [m.type, m.name, m.who, m.changed]));
+  const sizeOfProject = (dir: string, list: readonly Made[] | null): SizeWanted => ({ steps: [desk.rootName, dir], mark: list === null ? "" : markOf(list) });
+  const sizeOfThing = (dir: string, m: Made): SizeWanted => ({ steps: [desk.rootName, dir, m.type === "film" ? "stories" : "frame-work", m.name], mark: markOf([m]) });
+  /** A folder's things. One with a name Studio can't use as a folder's has no size. */
+  const itemsOf = async (dir: string, list: readonly Made[], approved: ReadonlySet<string>, folderOf: (id: string) => number | null, project?: number): Promise<readonly FrameItem[]> => {
+    const pictures = picturesOf(dir, list);
+    const named = list.filter((m) => THING_NAME.test(m.name));
+    const counts = await sizes.of(named.map((m) => sizeOfThing(dir, m)));
+    const known = new Map(named.map((m, i) => [m, counts[i] ?? null]));
+    return list.map((m, i) => {
+      const id = thingId(m, project);
+      return { id, kind: m.type === null ? "unknown" : KIND_OF[m.type], name: m.name, folder: folderOf(id), at: m.changed, who: says(m), picture: pictures[i] ?? null, inside: null, gone: false, approved: isApproved(m, id, approved) ? 1 : 0, size: known.has(m) ? (known.get(m) ?? null) : NO_COUNT };
+    });
+  };
 
-  async function view(store: Store): Promise<FrameLibraryView> {
+  async function view({ store, now, caller }: ContributedRouteRequest): Promise<FrameLibraryView> {
+    bin.settle(store, now());
+    // Only for the owner's own page: a session's look changes nothing.
+    if (caller?.client === "app") bin.bringBack(store, now());
     const ask = asker();
     const answers = new Map<string, readonly Made[] | string>();
     if ("program" in ask) {
@@ -161,34 +194,38 @@ export function createFrameLibraryRoutes(deps: FrameAskDeps = {}): readonly Cont
     }
     // The rows are read after Frame has answered, so a change made meanwhile shows.
     const filed = new Map(store.prepare<[], { thing: string; folder_id: number }>("SELECT thing, folder_id FROM frame_filed").all().map((r) => [r.thing, r.folder_id]));
-    const items: FrameItem[] = projects(store).map((p) => {
-      const made = answers.get(p.dir);
-      const list = typeof made === "object" ? made : null;
+    const rows = projects(store);
+    const approved = approvedItems(store);
+    const listOf = (dir: string): readonly Made[] | null => {
+      const made = answers.get(dir);
+      return typeof made === "object" ? made : null;
+    };
+    const [loose, known] = await Promise.all([itemsOf(SHARED_DIR, listOf(SHARED_DIR) ?? [], approved, (id) => filed.get(id) ?? null), sizes.of(rows.map((p) => sizeOfProject(p.dir, listOf(p.dir))))]);
+    const items: FrameItem[] = rows.map((p, n) => {
+      const list = listOf(p.dir);
       const at = (list ?? []).reduce((newest, m) => (m.changed !== null && m.changed > newest ? m.changed : newest), p.created_at);
       const inside = list === null ? null : { made: list.length, waiting: list.filter((m) => m.who === "waiting").length };
       const pictures = list === null ? [] : picturesOf(p.dir, list);
       const newest = (list ?? []).reduce((best, m, i) => (pictures[i] != null && (best === -1 || (m.changed ?? "") > (list?.[best]?.changed ?? "")) ? i : best), -1);
-      return { id: `project:${p.id}`, kind: p.kind, name: p.name, folder: p.folder_id, at, who: null, picture: pictures[newest] ?? null, inside, gone: !isThere(p.dir) };
+      const gone = !isThere(p.dir);
+      return { id: `project:${p.id}`, kind: p.kind, name: p.name, folder: p.folder_id, at, who: null, picture: pictures[newest] ?? null, inside, gone, approved: (list ?? []).filter((m) => isApproved(m, thingId(m, p.id), approved)).length, size: gone ? null : (known[n] ?? null) };
     });
-    const loose = answers.get(SHARED_DIR);
-    const list = typeof loose === "object" ? loose : [];
-    const pictures = picturesOf(SHARED_DIR, list);
-    list.forEach((m, i) => items.push(itemOf(m, pictures[i] ?? null, filed.get(thingId(m)) ?? null)));
+    items.push(...loose);
     const wrong = [...answers.values()].find((a): a is string => typeof a === "string");
     const folders = store.prepare<[], { id: number; name: string }>("SELECT id, name FROM frame_folders ORDER BY name_key").all();
-    return { folders, items, made: "program" in ask ? { state: wrong === undefined ? "ok" : "failed", version: ask.version, reason: wrong ?? null } : ask };
+    return { folders, items, made: "program" in ask ? { state: wrong === undefined ? "ok" : "failed", version: ask.version, reason: wrong ?? null } : ask, no_trash: bin.noTrash() };
   }
 
   /** What is in one film or series. */
   const inProject = async (req: ContributedRouteRequest): Promise<ContributedRouteResponse> => {
-    const row = req.store.prepare<[number], ProjectRow>("SELECT id, kind, name, dir, folder_id, created_at FROM frame_projects WHERE id = ?").get(idOf(req.params.id));
+    const row = req.store.prepare<[number], ProjectRow>("SELECT id, kind, name, name_key, dir, folder_id, created_at FROM frame_projects WHERE id = ?").get(idOf(req.params.id));
     if (row === undefined) return NO_ITEM;
     const ask = asker();
     const answer = "program" in ask ? await madeIn(ask.program, row.dir) : [];
     const list = typeof answer === "string" ? [] : answer;
-    const pictures = picturesOf(row.dir, list);
+    const items = await itemsOf(row.dir, list, approvedItems(req.store), () => null, row.id);
     const made: FrameMade = "program" in ask ? { state: typeof answer === "string" ? "failed" : "ok", version: ask.version, reason: typeof answer === "string" ? answer : null } : ask;
-    return { status: 200, body: { id: row.id, kind: row.kind, name: row.name, gone: !isThere(row.dir), items: list.map((m, i) => itemOf(m, pictures[i] ?? null, null, row.id)), made } };
+    return { status: 200, body: { id: row.id, kind: row.kind, name: row.name, gone: !isThere(row.dir), items, made, no_trash: bin.noTrash() } };
   };
 
   /** A change of the owner's: refused to a session before anything is read. */
@@ -240,24 +277,44 @@ export function createFrameLibraryRoutes(deps: FrameAskDeps = {}): readonly Cont
   };
 
   const place = async (req: ContributedRouteRequest): Promise<ContributedRouteResponse> => {
-    const body = bodyOf(req.body, "item", "folder");
-    if (body === null || typeof body.item !== "string" || !(body.folder === null || (Number.isSafeInteger(body.folder) && (body.folder as number) > 0))) return INVALID;
-    const item = body.item;
+    if (req.caller?.client !== "app") return NO_CLI;
+    const body = bodyOf(req.body, "items", "folder");
+    if (body === null || !Array.isArray(body.items) || !(body.folder === null || (Number.isSafeInteger(body.folder) && (body.folder as number) > 0))) return INVALID;
+    const items = body.items as readonly unknown[];
+    if (items.length === 0 || items.length > MOST_AT_ONCE || new Set(items).size !== items.length || !items.every((i): i is string => typeof i === "string")) return INVALID;
     const folder = body.folder as number | null;
-    const done: ContributedRouteResponse = { status: 200, body: { item, folder } };
     if (folder !== null && !hasFolder(req.store, folder)) return NO_FOLDER;
-    if (item.startsWith("project:")) return req.store.prepare("UPDATE frame_projects SET folder_id = ? WHERE id = ?").run(folder, idOf(item.slice(8))).changes === 1 ? done : NO_ITEM;
     // Only something Frame lists now gets a row, so a made-up id never does.
-    const ask = asker();
-    const made = "program" in ask ? await madeIn(ask.program, SHARED_DIR) : "it isn't here to ask, or is too old";
-    if (typeof made === "string") return refused(409, "frame_unavailable", `Frame can't say what it made: ${made}`);
-    if (!made.some((m) => thingId(m) === item)) return NO_ITEM;
-    return req.store.transaction(() => {
-      if (folder === null) req.store.prepare("DELETE FROM frame_filed WHERE thing = ?").run(item);
+    let listed: ReadonlyMap<string, string> | string = new Map();
+    if (items.some((i) => !i.startsWith("project:"))) {
+      const ask = asker();
+      const made = "program" in ask ? await madeIn(ask.program, SHARED_DIR) : "it isn't here to ask, or is too old";
+      listed = typeof made === "string" ? made : new Map(made.map((m) => [thingId(m), m.name]));
+    }
+    return req.store.transaction((): ContributedRouteResponse => {
+      const { store } = req;
       // The folder can have gone while Frame was asked.
-      else if (!hasFolder(req.store, folder)) return NO_FOLDER;
-      else req.store.prepare("INSERT INTO frame_filed (thing, folder_id) VALUES (?, ?) ON CONFLICT(thing) DO UPDATE SET folder_id = excluded.folder_id").run(item, folder);
-      return done;
+      const to = folder === null ? null : store.prepare<[number], { name: string }>("SELECT name FROM frame_folders WHERE id = ?").get(folder);
+      if (to === undefined) return NO_FOLDER;
+      const moved: string[] = [];
+      const failed: FrameFailed[] = [];
+      for (const item of items) {
+        const project = item.startsWith("project:") ? store.prepare<[number], { name: string; folder_id: number | null }>("SELECT name, folder_id FROM frame_projects WHERE id = ?").get(idOf(item.slice(8))) : undefined;
+        const name = project?.name ?? (typeof listed === "string" ? undefined : listed.get(item));
+        if (name === undefined) {
+          const unknown = typeof listed === "string" && !item.startsWith("project:");
+          failed.push(unknown ? { item, error: "frame_unavailable", message: `Frame can't say what it made: ${listed as string}` } : { item, error: "item_not_found", message: "it isn't there any more" });
+          continue;
+        }
+        const was = project === undefined ? (store.prepare<[string], { folder_id: number }>("SELECT folder_id FROM frame_filed WHERE thing = ?").get(item)?.folder_id ?? null) : project.folder_id;
+        moved.push(item);
+        if (was === folder) continue;
+        if (project !== undefined) store.prepare("UPDATE frame_projects SET folder_id = ? WHERE id = ?").run(folder, idOf(item.slice(8)));
+        else if (folder === null) store.prepare("DELETE FROM frame_filed WHERE thing = ?").run(item);
+        else store.prepare("INSERT INTO frame_filed (thing, folder_id) VALUES (?, ?) ON CONFLICT(thing) DO UPDATE SET folder_id = excluded.folder_id").run(item, folder);
+        appendEvent(store, "frame_moved", NO_REF, { item, name, folder: to?.name ?? null }, req.now().toISOString());
+      }
+      return { status: 200, body: { moved, failed } };
     });
   };
 
@@ -327,7 +384,7 @@ export function createFrameLibraryRoutes(deps: FrameAskDeps = {}): readonly Cont
   };
 
   return Object.freeze([
-    { method: "GET", path: "/frame/library", handler: async (req) => ({ status: 200, body: await view(req.store) }) },
+    { method: "GET", path: "/frame/library", handler: async (req) => ({ status: 200, body: await view(req) }) },
     { method: "POST", path: "/frame/library/folders", handler: owners(addFolder) },
     { method: "PUT", path: "/frame/library/folders/:id", handler: owners(renameFolder) },
     { method: "DELETE", path: "/frame/library/folders/:id", handler: owners(removeFolder) },
@@ -335,6 +392,7 @@ export function createFrameLibraryRoutes(deps: FrameAskDeps = {}): readonly Cont
     { method: "POST", path: "/frame/projects", handler: owners(addProject) },
     { method: "PUT", path: "/frame/projects/:id", handler: owners(renameProject) },
     { method: "GET", path: "/frame/projects/:id", handler: inProject },
+    ...bin.routes,
     ...createFrameThingRoutes(desk, shelf),
   ] satisfies ContributedRoute[]);
 }

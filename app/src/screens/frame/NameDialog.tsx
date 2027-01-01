@@ -26,7 +26,8 @@ export interface NameDialogProps {
   readonly taken: string;
   readonly request: (name: string) => ApiRequest;
   readonly step: FailedStep;
-  readonly onDone: () => void;
+  /** With what the kernel answered. */
+  readonly onDone: (made: unknown) => void;
   readonly onCancel: () => void;
   readonly note?: ReactNode;
   readonly wide?: boolean;
@@ -46,7 +47,7 @@ export function NameDialog({ api, title, label, start = "", example, press, take
     setProblem(null);
     const reply = await send(api, request(name));
     setSending(false);
-    if (reply.kind === "ok") return onDone();
+    if (reply.kind === "ok") return onDone(reply.body);
     const code = reply.kind === "refused" ? reply.error : undefined;
     const known = code === "name_taken" ? taken : code === undefined ? undefined : REFUSED[code];
     if (known === undefined) setProblem(replyFailed(reply, step));

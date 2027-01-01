@@ -36,6 +36,8 @@ export interface FrameAskDeps {
   readonly installedPluginsPath?: string;
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly runner?: FrameRunner;
+  /** The computer's Trash, or null where Studio can't use one. A test gives its own. */
+  readonly trash?: string | null;
 }
 
 export const isObject = (v: unknown): v is Readonly<Record<string, unknown>> => typeof v === "object" && v !== null && !Array.isArray(v);

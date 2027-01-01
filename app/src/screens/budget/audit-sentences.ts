@@ -661,6 +661,15 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   frame_folder_removed: (p) => `You removed the folder${withText(reader(p)("name"), " ")} from Frame's Library. What was in it stayed.`,
   frame_project_created: (p) => `You named a ${reader(p)("kind") === "series" ? "series" : "film"} in Frame${withText(reader(p)("name"), ": ")}.`,
   frame_project_renamed: (p) => `You renamed the ${reader(p)("kind") === "series" ? "series" : "film"}${withText(reader(p)("before"), " ")} in Frame${withText(reader(p)("name"), " to ")}.`,
+  frame_moved: (p) => {
+    const g = reader(p);
+    return g("folder") === undefined ? `You took${withText(g("name"), " ")} out of its folder in Frame's Library.` : `You moved${withText(g("name"), " ")} to the folder${withText(g("folder"), " ")} in Frame's Library.`;
+  },
+  frame_trash_started: (p) => `You deleted${withText(reader(p)("name"), " ")} in Frame's Library: Studio began to move it to the Trash.`,
+  frame_trashed: (p) => `Studio moved${withText(reader(p)("name"), " ")} from Frame's Library to the Trash.`,
+  frame_trash_failed: (p) => `${reader(p)("name") ?? "Something in Frame's Library"} wasn't moved to the Trash${withText(reader(p)("reason"), ": ")}.`,
+  frame_project_unlisted: (p) => `You took the ${reader(p)("kind") === "series" ? "series" : "film"}${withText(reader(p)("name"), " ")} off Frame's list. Its folder was already missing.`,
+  frame_project_returned: (p) => `The ${reader(p)("kind") === "series" ? "series" : "film"}${withText(reader(p)("name"), " ")} is in Frame's Library again, because its folder is back.`,
   plugin_update_started: (p) => {
     const g = reader(p);
     const who = g("by") === "unattended" ? "on its own (unattended updates are on)" : g("by") === "hold" ? "by you, once nothing was running (Update when ready)" : "by you";
