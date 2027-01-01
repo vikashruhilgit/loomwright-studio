@@ -8,8 +8,8 @@
 // is `unreadable` with a reason, never "not installed".
 //
 // The install is D62's pattern: the press is the consent, the arguments are the constants below, `claude` is an absolute
-// path run without a shell, and the environment carries no credential. A session can't press it. It never starts while the
-// kill switch is engaged or while Loomwright's own update runs, since both write the same record.
+// path run without a shell, and the environment carries no credential. A session can't press it. It never starts, and never goes
+// on to its second command, while the kill switch is engaged or while Loomwright's own update runs, since both write the same record.
 //
 // State: the current or last install is in memory. A kernel stopped halfway loses only that; whether Frame is there is
 // read again from disk each time.
@@ -149,6 +149,8 @@ export function createFrameRoutes(deps: FrameDeps = {}): readonly ContributedRou
     appendEvent(store, "frame_install_started", NO_REF, {}, run.started_at);
     void (async (): Promise<string | null> => {
       for (const args of STEPS) {
+        // The step before can take minutes, so the kill switch is asked again. Loomwright's update can't start meanwhile (`OTHER_INSTALLS`).
+        if (req.killSwitch?.state().engaged !== false) return "everything was stopped before it was done";
         const command = `claude ${args.join(" ")}`;
         const r = await (deps.runner ?? runClaudeCommand)(binary, args, { env: updateEnv(env), timeoutMs: UPDATE_STEP_TIMEOUT_MS });
         set({ steps: [...run.steps, { command, exit: r.exit, output: r.spawn_error === null ? r.output : `${r.output}\n(could not start: ${r.spawn_error})`.trim() }] });
