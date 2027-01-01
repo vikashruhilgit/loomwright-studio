@@ -3,7 +3,7 @@
 //   GET  /frame           {install, commands, run}: whether Frame is installed, and the install that runs or ran last
 //   POST /frame/install   the owner's Install Frame: Claude Code's own two plugin commands, in order
 //
-// The part also carries the Library's routes (`./frame-library.ts`, D339).
+// The part also carries the Library's routes (`./frame-library.ts`, D339) and those that make a still (`./frame-make.ts`, D341).
 //
 // Studio never looks inside Frame's files. It reads Claude Code's record of installed plugins for `frame@atelier`'s
 // user-scope entry, as it does for Loomwright (D32). That format is Claude Code's own, so a shape this file doesn't know
@@ -25,7 +25,9 @@ import { NO_REF, appendEvent } from "../loop/internal.js";
 import type { Store } from "../store/store.js";
 import { FRAME_PLUGIN, readFrameInstall } from "./frame-install.js";
 import type { FrameInstall } from "./frame-install.js";
+import { frameDesk } from "./frame-ask.js";
 import { createFrameLibraryRoutes } from "./frame-library.js";
+import { createFrameMakeRoutes, openMaking } from "./frame-make.js";
 import type { GuiPart } from "./types.js";
 
 export const FRAME_INSTALL_ARGS: readonly string[] = Object.freeze(["plugin", "install", FRAME_PLUGIN]);
@@ -51,6 +53,8 @@ export interface FrameView {
   readonly install: FrameInstall;
   readonly commands: readonly string[];
   readonly run: FrameInstallRun | null;
+  /** The idea that is being made, or waits for the owner's press (D341). */
+  readonly making: number | null;
 }
 
 export interface FrameDeps {
@@ -72,7 +76,7 @@ const refused = (status: number, error: string, message: string): ContributedRou
 export function createFrameRoutes(deps: FrameDeps = {}): readonly ContributedRoute[] {
   const home = deps.home ?? homedir();
   const file = deps.installedPluginsPath ?? defaultInstalledPluginsPath(home);
-  const view = (store: Store): FrameView => ({ install: readFrameInstall(file), commands: FRAME_COMMANDS, run: RUNS.get(store) ?? null });
+  const view = (store: Store): FrameView => ({ install: readFrameInstall(file), commands: FRAME_COMMANDS, run: RUNS.get(store) ?? null, making: openMaking(store) });
 
   const install = async (req: ContributedRouteRequest): Promise<ContributedRouteResponse> => {
     const { store, now } = req;
@@ -130,4 +134,4 @@ export function createFrameRoutes(deps: FrameDeps = {}): readonly ContributedRou
 
 export const frameRoutes = createFrameRoutes();
 
-export const framePart: GuiPart = Object.freeze({ name: "frame", tools: Object.freeze([]), routes: Object.freeze([...frameRoutes, ...createFrameLibraryRoutes()]), handlers: Object.freeze({}) });
+export const framePart: GuiPart = Object.freeze({ name: "frame", tools: Object.freeze([]), routes: Object.freeze([...frameRoutes, ...createFrameLibraryRoutes(), ...createFrameMakeRoutes(frameDesk())]), handlers: Object.freeze({}) });

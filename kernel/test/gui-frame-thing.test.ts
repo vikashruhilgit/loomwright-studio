@@ -35,7 +35,8 @@ const STAND_IN = `#!/bin/sh
 case "$1" in
   status) cat answer.json ;;
   show) [ "$*" = "show $2 --json --type request --quick" ] || exit 9; cat show.json; ! grep -q '"ok":false' show.json ;;
-  approve) printf '%s\\n' "$@" > approved.txt; if [ -f refuse.json ]; then cat refuse.json; exit 1; fi; cp after.json show.json; echo ok ;;
+  approve) printf '%s\\n' "$@" > approved.txt; if [ -f refuse.json ]; then cat refuse.json; exit 1; fi; if [ -f lost ]; then cp after.json show.json; exit 1; fi; cp after.json show.json; echo ok ;;
+  finish) echo finish >> finish.txt; if [ -f nofinish.json ]; then cat nofinish.json; exit 1; fi; cp finished.json show.json; echo ok ;;
   *) exit 9 ;;
 esac
 `;
@@ -79,6 +80,7 @@ function one(extra: object = {}, more: object = {}): void {
   writeFileSync(folder("versions", "v1.png"), PICTURE);
   says(shown({ versions: [version(extra)], ...more }));
   says(shown({ stages: [{ name: "still", state: "approved" }], approvals: [{ stage: "still", version: "v1", sha: SHA, current: true }] }), "after.json");
+  says(shown({ stages: [{ name: "still", state: "approved" }], approvals: [{ stage: "still", version: "v1", sha: SHA, current: true }], finished: { file: "frame-work/mug/result.png", sha: SHA, current: true } }), "finished.json");
 }
 
 interface More {
@@ -127,6 +129,22 @@ describe("one thing", () => {
     expect(await why({}, { agreed: { words: "yes", current: false } })).toBe("list");
     expect(await why({ waiting_for_viewer: true })).toBe("viewer");
     expect(await why({ answers: null })).toBe("viewer");
+  });
+
+  it("says when no viewer this page asks could ever look at one, and only for what was made here", async () => {
+    const huge = Buffer.concat([PICTURE, Buffer.alloc(3_800_000)]);
+    const gif = Buffer.concat([Buffer.from("GIF89a"), Buffer.from([30, 0, 20, 0]), Buffer.alloc(20)]);
+    const files = [PICTURE, huge, gif];
+    files.forEach((f, i) => writeFileSync(folder("versions", `v${i + 1}.png`), f));
+    says(shown({ versions: files.map((f, i) => version({ id: `v${i + 1}`, file: `frame-work/mug/versions/v${i + 1}.png`, sha: shaOf(f), answers: null, waiting_for_viewer: true })) }));
+    const blocked = async () => (await look()).versions.map((v) => v.blocked);
+    // Another AI made it, and may have another way to have it looked at.
+    expect(await blocked()).toEqual(["viewer", "viewer", "viewer"]);
+    env.store.prepare("INSERT INTO frame_makes (idea, status, name, started_at, changed_at) VALUES ('a mug', 'done', 'mug', '2027-01-01', '2027-01-01')").run();
+    expect(await blocked()).toEqual(["viewer", "too_large", "wrong_kind"]);
+    // From 0.7.0 on Frame makes a copy that can be looked at.
+    install("0.7.0");
+    expect(await blocked()).toEqual(["viewer", "viewer", "viewer"]);
   });
 
   it("uses no answer with a version it can't read, or about something else", async () => {
@@ -348,5 +366,39 @@ describe("approving", () => {
     expect(said(r)).toEqual([409, "not_approved"]);
     expect(r.body).toMatchObject({ message: "Frame didn't approve it: v1 isn't the file the person saw" });
     expect(events(env.store, "frame_approved")).toEqual([]);
+  });
+
+  it("keeps the press when Frame's answer is lost, so the page never says nobody pressed", async () => {
+    one();
+    writeFileSync(shared("lost"), "");
+    expect(said(await approve())).toEqual([502, "approval_unknown"]);
+    expect(events(env.store, "frame_approve_pressed")).toMatchObject([{ payload: { item: ITEM, version: "v1", sha: SHA } }]);
+    expect(await look()).toMatchObject({ approved: { version: "v1", here: true }, unfinished: true });
+    // The finished file can be made from there.
+    expect((await call("POST", "/frame/finish", { body: { item: ITEM } })).body).toMatchObject({ unfinished: false, finish_message: null });
+  });
+
+  it("doesn't take a press Frame refused for an approval somebody else wrote later", async () => {
+    one();
+    says({ format: 1, ok: false, error: "no" }, "refuse.json");
+    await approve();
+    one({}, { approvals: [{ stage: "still", version: "v1", sha: SHA, current: true }] });
+    expect((await look()).approved).toMatchObject({ here: false });
+    // Nor is such an approval finished.
+    expect(said(await call("POST", "/frame/finish", { body: { item: ITEM } }))).toEqual([409, "nothing_to_finish"]);
+  });
+
+  it("has Frame make a still's finished file at once, and says so plainly when it can't", async () => {
+    one();
+    expect((await approve()).body).toMatchObject({ unfinished: false, finish_message: null });
+    unlinkSync(shared("finish.txt"));
+    one();
+    says({ format: 1, ok: false, error: "the disk is full" }, "nofinish.json");
+    expect((await approve()).body).toMatchObject({ approved: { here: true }, unfinished: true, finish_message: "the disk is full" });
+    unlinkSync(shared("nofinish.json"));
+    for (const client of ["session", "cli"] as const) expect(said(await call("POST", "/frame/finish", { body: { item: ITEM }, client }))).toEqual([403, "owner_only"]);
+    expect(said(await call("POST", "/frame/finish", { body: { item: ITEM }, stopped: [true] }))).toEqual([409, "kill_switch_engaged"]);
+    expect((await call("POST", "/frame/finish", { body: { item: ITEM } })).body).toMatchObject({ unfinished: false });
+    expect(events(env.store, "frame_finished").map((e) => e.payload.ok)).toEqual([true, false, true]);
   });
 });
