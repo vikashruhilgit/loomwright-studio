@@ -3,7 +3,7 @@
 // the inspector (a refusal shown in place with the kernel's reason), and "Show
 // archived", which reads `GET /agents?archived=1` instead of the default roster.
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApiRequest, ApiResult, RosterEntry, StatusBody } from "../../api/contract";
 import { createCommandRegistry } from "../../commands/registry";
 import { fakeBridge, ok } from "../../store/fake-bridge";
@@ -90,7 +90,19 @@ function requests(kernel: Kernel, key: string): ApiRequest[] {
   return kernel.fake.requestsTo(key).map((r) => r.req);
 }
 
-afterEach(cleanup);
+// The screen adds the year to a date that isn't this year's, so every test runs with `Date` pinned to one instant near
+// the fixtures. Only `Date` is faked: the real timers that `waitFor` and `findBy*` use keep running.
+const NOW = new Date(2026, 11, 4, 12, 0);
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 describe("Team: usage state and archive (hk-1)", () => {
   it("shows each card's usage state with its last use; the default roster has no archived member, Show archived reads ?archived=1", async () => {
