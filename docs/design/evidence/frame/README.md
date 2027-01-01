@@ -145,10 +145,10 @@ Tried the same day with Frame's own code, 0.5.0 and 0.6.0: an approval went thro
 
 | For | Needed in Frame | On 2027-01-01 |
 |---|---|---|
-| 2 and 3 | `status` and `show` in JSON, and an approval that takes the file's fingerprint | All three are written (0.5.0), not merged. Studio uses them |
+| 2 and 3 | `status` and `show` in JSON, and an approval that takes the file's fingerprint | In Frame 0.5.0. Studio uses them |
 | 4 | One command that fills in a request: the list and the prompt | Missing. Studio writes Frame's two files itself |
-| 5 | In `status`: the picture's fingerprint, and the finished file | Written (0.6.0), not merged. Studio checks its small pictures with the fingerprint where there is one. It doesn't show a finished GIF in the Library yet |
-| 4 | The safe sending command, with Grok as one of several | Written, not merged. Tried with Grok: six pictures of six, 21 to 32 seconds each, nothing private sent, the words passed on unchanged. Changes and clips not tried |
+| 4 | The safe sending command, with Grok as one of several | In Frame 0.4.0. Tried with Grok: six pictures of six, 21 to 32 seconds each, nothing private sent, the words passed on unchanged. Changes and clips not tried |
+| 5 | In `status`: the picture's fingerprint, and the finished file | In Frame 0.6.0. Studio checks its small pictures with the fingerprint where there is one. It doesn't show a finished GIF in the Library yet |
 | 6 | Asking an AI to change only the marked spot | A change made elsewhere can be checked and kept. Asking for it isn't there |
 | 8 | A reel: several short upright clips with words and sound, without a film's ten steps | Missing. Frame has single clips and whole films |
 | 9 | A series: episodes in one folder that share characters, places and a look, and a check that they still match | Missing. Episodes can share a folder, but each has its own list of characters |
