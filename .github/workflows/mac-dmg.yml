@@ -8,6 +8,7 @@ on:
     paths: &paths
       - .github/workflows/mac-dmg.yml
       - scripts/make-mac-dmg.sh
+      - scripts/vitest-self-stop/**
       - app/build/**
       - app/electron/**
       - app/listener/**

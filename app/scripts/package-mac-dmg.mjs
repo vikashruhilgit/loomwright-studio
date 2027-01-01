@@ -14,6 +14,12 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { ABOUT, ARCHIVE, NODE, buildName, sha256 } from "./mac-dmg/inside.mjs";
 
+// One line, so that what the failed step itself said is still in the last lines the owner is shown.
+process.on("uncaughtException", (err) => {
+  console.error(err instanceof Error ? err.message : err);
+  process.exit(1);
+});
+
 const { values: options } = parseArgs({ options: { node: { type: "string" }, version: { type: "string" }, commit: { type: "string" }, out: { type: "string" } } });
 for (const name of ["node", "version", "commit", "out"]) if (options[name] === undefined) throw new Error(`package-mac-dmg: --${name} is missing`);
 const { version, commit } = options;

@@ -90,7 +90,7 @@ main() {
   source="$work/studio"
   mkdir -p "$source"
   # Only what is committed, and no link back to the checkout.
-  git archive "$commit" app kernel LICENSE.md | tar -x -C "$source"
+  git archive "$commit" app kernel scripts LICENSE.md | tar -x -C "$source"
   cd "$source"
 
   node_version=$(field app/scripts/mac-dmg/node.json version)
