@@ -16,7 +16,7 @@ import { isOwnerSource, wrapUntrusted } from "./context.js";
 
 // ---- place grammar: the same text in kernel/src/brain/place.ts and app/src/shell/place.ts (a test compares them) ----
 /** The screens a place can name: every one but Chat (where the message is written) and the keyboard map. */
-export const PLACE_SCREENS = ["team", "approvals", "sessions", "integrations", "tasks", "loomwright", "automations", "playbooks", "schedules", "memory", "budget", "settings", "health"] as const;
+export const PLACE_SCREENS = ["team", "approvals", "sessions", "integrations", "tasks", "loomwright", "frame", "automations", "playbooks", "schedules", "memory", "budget", "settings", "health"] as const;
 export type PlaceScreen = (typeof PLACE_SCREENS)[number];
 
 /** The kinds of thing that can be selected. */
@@ -133,6 +133,7 @@ const SCREEN_WORDS: Readonly<Record<PlaceScreen, string>> = {
   integrations: "Integrations",
   tasks: "Tasks",
   loomwright: "Loomwright",
+  frame: "Frame",
   automations: "Automations",
   playbooks: "Playbooks",
   schedules: "Schedules & triggers",

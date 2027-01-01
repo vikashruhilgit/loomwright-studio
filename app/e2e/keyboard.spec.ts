@@ -277,15 +277,15 @@ test("AC4: ? opens the Keyboard map from Tasks, its three tables match the keys,
   await expect(titleOf(page)).toHaveText("Keyboard map");
   await expect(byId(page, "titlebar-subtitle")).toHaveText("every shortcut and palette command");
   await expect(byId(page, KEYMAP.screen)).toBeFocused();
-  // It is no sidebar entry: twelve buttons, and the one marked is the screen it was opened from, Tasks.
+  // It is no sidebar entry: thirteen buttons, and the one marked is the screen it was opened from, Tasks.
   const nav = byId(page, "sidebar").getByRole("navigation", { name: "Screens" });
-  await expect(nav.getByRole("button")).toHaveCount(12);
+  await expect(nav.getByRole("button")).toHaveCount(13);
   await expect(nav.locator('[aria-current="page"]')).toHaveCount(1);
   await expect(nav.getByRole("button", { name: "Tasks", exact: true })).toHaveAttribute("aria-current", "page");
   await expect(nav.getByRole("button", { name: "Tasks", exact: true })).toHaveClass(/selected/);
   await expect(nav.locator(".nav-item.selected")).toHaveCount(1);
 
-  // "Go to a screen": the sidebar's own labels and keys, in order, and none / palette only for Loomwright, Automations and Budget & audit.
+  // "Go to a screen": the sidebar's own labels and keys, in order, and none / palette only for Loomwright, Frame, Automations and Budget & audit.
   const sidebarKeys = await nav.getByRole("button").evaluateAll((buttons) =>
     buttons.map((b) => [(b.querySelector(".nav-text")?.textContent ?? "").trim(), (b.querySelector(".nav-key")?.textContent ?? "").trim()]),
   );

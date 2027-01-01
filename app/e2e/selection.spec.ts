@@ -139,7 +139,7 @@ async function unselectableText(page: Page): Promise<string[]> {
   });
 }
 
-const SCREENS = ["Chat", "Team", "Approvals", "Sessions", "Integrations", "Tasks", "Loomwright", "Automations", "Playbooks", "Schedules & triggers", "History", "Memory", "Budget & audit", "Settings"];
+const SCREENS = ["Chat", "Team", "Approvals", "Sessions", "Integrations", "Tasks", "Loomwright", "Frame", "Automations", "Playbooks", "Schedules & triggers", "History", "Memory", "Budget & audit", "Settings"];
 
 test("no visible body text on the main screens is unselectable outside a control or a gutter", async () => {
   const page = await open();

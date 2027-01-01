@@ -108,7 +108,7 @@ describe("the sidebar's entries", () => {
   it("every entry has a decorative glyph, and its accessible name is its label alone (no shortcut, no glyph)", async () => {
     const nav = await renderSidebar();
     const entries = SCREENS.filter((s) => s.nav !== undefined);
-    expect(entries).toHaveLength(11);
+    expect(entries).toHaveLength(12);
     const buttons = within(nav).getAllByRole("button");
     expect(buttons).toHaveLength(entries.length);
     entries.forEach((s, index) => {
@@ -120,7 +120,7 @@ describe("the sidebar's entries", () => {
     });
   });
 
-  it("the entries are labelled as the mockup labels them, but for Automations in place of Playbooks and Schedules & triggers (D326)", async () => {
+  it("the entries are labelled as the mockup labels them, but for Frame (D338), and Automations in place of Playbooks and Schedules & triggers (D326)", async () => {
     const nav = await renderSidebar();
     expect(within(nav).getAllByRole("button").map((b) => b.querySelector(".nav-text")?.textContent)).toEqual([
       "Chat",
@@ -130,6 +130,7 @@ describe("the sidebar's entries", () => {
       "Integrations",
       "Tasks",
       "Loomwright",
+      "Frame",
       "Automations",
       "Memory",
       "Budget & audit",

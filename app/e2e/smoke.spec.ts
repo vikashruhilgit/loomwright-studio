@@ -1,7 +1,7 @@
 // The Playwright Electron smoke (phase 5 foundation, Criterion 6): the built
 // app opens its window against the fixture kernel and shows the sidebar's
-// twelve entries (Browser; Integrations on ⌘5 since the phase 6 foundation, then phase
-// 7's Tasks, lc-1's Loomwright, then Automations (D326), Memory, Budget &
+// thirteen entries (Browser; Integrations on ⌘5 since the phase 6 foundation, then phase
+// 7's Tasks, lc-1's Loomwright, Frame (D338), then Automations (D326), Memory, Budget &
 // audit and Settings); with no
 // kernel answering it shows the "kernel unreachable" band; with no api.json
 // at all it shows the setup state. Run `npm run build` first (`npm run e2e`
@@ -29,11 +29,11 @@ test.afterEach(async () => {
   fixture = undefined;
 });
 
-test("against the fixture kernel, the window shows the sidebar's twelve entries, Settings on ⌘, and no band", async () => {
+test("against the fixture kernel, the window shows the sidebar's thirteen entries, Settings on ⌘, and no band", async () => {
   fixture = await startFixtureKernel();
   const page = await launch(fixture.env);
   const sidebar = page.getByTestId("sidebar");
-  for (const entry of ["Chat", "Browser", "Team", "Approvals", "Sessions", "Integrations", "Tasks", "Loomwright", "Automations", "Memory", "Budget & audit", "Settings"]) {
+  for (const entry of ["Chat", "Browser", "Team", "Approvals", "Sessions", "Integrations", "Tasks", "Loomwright", "Frame", "Automations", "Memory", "Budget & audit", "Settings"]) {
     await expect(sidebar.getByRole("button", { name: new RegExp(`^${entry}`) })).toBeVisible();
   }
   // The screen entries in order, each with its shortcut: Browser, the second, has none; Integrations is the sixth, on ⌘5; Loomwright, the eighth, and Budget & audit, the eleventh, have none.

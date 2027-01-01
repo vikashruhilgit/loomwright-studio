@@ -1,6 +1,6 @@
 # Frame in Studio: the plan
 
-**Proposed 2027-01-01. Nothing is built, and it waits for the owner's yes.** The page is [`frame.html`](../../mockups/frame.html). Its pictures were made on a Mac by a small 3D program, not by an AI, and its projects are made up.
+**The owner chose start screen 1 on 2027-01-01 (D338), and the first pull request builds it. The Library and naming a project were drawn the same day and wait for their yes.** The page is [`frame.html`](../../mockups/frame.html). Its pictures were made on a Mac by a small 3D program, not by an AI, and its projects are made up.
 
 ## What the owner asked for
 
@@ -8,15 +8,31 @@ Everything happens inside Studio: pictures from an idea or from another picture,
 
 The first two designs were turned down. The start screen was four flat boxes of text under a question, with no icons and no examples.
 
-## The start screen: three ideas, one to choose
+## The start screen: three ideas, and the first was chosen
 
 | Idea | How it starts | For and against |
 |---|---|---|
-| [1. The frame](start-1-light.webp) ([dark](start-1-dark.webp), [series](start-1-series.webp)) | One big frame plays an example. Choosing still, moving, reel, film or series changes its shape. The owner's work is below | **Recommended.** It shows what each kind is without explaining it, and the newest work is still one click away |
+| [1. The frame](start-1-light.webp) ([dark](start-1-dark.webp), [series](start-1-series.webp)) | One big frame plays an example. Choosing still, moving, reel, film or series changes its shape. The owner's work is below | **Chosen.** It shows what each kind is without explaining it, and the newest work is still one click away |
 | [2. The wall](start-2-light.webp) | The owner's own work fills the screen, with the idea bar over it | Best once there is a lot of work. Empty on the first day |
 | [3. The doors](start-3-light.webp) | Five tall pictures. One opens, and the idea is typed in it | The boldest. The owner's work is a click further away |
 
 Only the chosen example moves, and nothing moves when the Mac is set to reduce motion.
+
+As built: [Frame installed](built-start.webp), [Frame missing](built-install.webp), [a series in the dark](built-series-dark.webp). Nothing can be made from it yet, so it has no box for an idea and says so.
+
+## The Library, and keeping projects apart
+
+The owner, by voice: a library to see everything and arrange it in folders, and a film or series that is named first, so that "two different project never collide".
+
+- **[The Library](library.webp)** opens from a button on Frame's page. It shows everything, or one kind, or one of the owner's own folders. Things are dragged into a folder, and sorted by date or name.
+- **A still, a moving picture or a reel needs no project.** It goes into the Library as soon as it is made.
+- **[A film or a series is named first](name-a-film.webp).** A name that is taken is refused. Its characters, places, pictures, clips and sound stay in a folder of its own. Something from another project gets in only when the owner copies it.
+
+| Studio's job | Frame's job |
+|---|---|
+| The Library, folders, names and order. One folder on disk for each film or series, and starting Frame inside it | Making, checking, fixing and recording approvals, inside the folder it was started in |
+
+Tried on 2027-01-01 with Frame's own code: two films with the same name, each with a poster of the same name, in two folders. Each folder held only its own files. In one folder they could collide, since Frame keeps places and cameras (`previz/`) under names without the film's.
 
 ## The other screens
 
@@ -35,7 +51,7 @@ Only the chosen example moves, and nothing moves when the Mac is set to reduce m
 | Question | Proposal |
 |---|---|
 | Menu | Its own entry, after Loomwright, with the number of projects that wait for the owner |
-| Where projects live | One folder, `~/Frame`. The kernel can read it, and so can a session. Studio's data folder would be closed to sessions (D235). Work in Documents, Desktop or Downloads has to be copied there, by the owner |
+| Where projects live | One folder, `~/Frame`, with a folder in it for each film or series and one for everything else. The Library's own folders are Studio's record, so moving a picture in the Library never breaks a project. The kernel can read it, and so can a session. Studio's data folder would be closed to sessions (D235). Work in Documents, Desktop or Downloads has to be copied there, by the owner |
 | Finding Frame | `frame@…` in Claude's list of installed plugins, as for Loomwright (D32). The kernel runs its `bin/frame` with fixed arguments, no shell, inside `~/Frame` |
 | Frame is missing | The screen offers **Install Frame**. It shows the two commands first and runs them on the owner's press (as D62 does for Loomwright) |
 | Making a picture or clip | Studio calls Frame's own sending command and never an AI directly. Private files are kept out in that one place. Each press says which AI and how many |
@@ -50,31 +66,37 @@ Only the chosen example moves, and nothing moves when the Mac is set to reduce m
 
 - **Follows:** D9, D31, D32, D191, D199, D225, D243, D336.
 - **Extends:** D62, to installing Frame.
-- **Needs one new decision**, written once the owner has said yes: the menu entry, `~/Frame`, approval by the owner's press only, the install button, sending through Frame only, several AIs, and the new page rule.
+- **Recorded as** D338. The `media-src` rule gets its own decision with the third pull request.
 
 ## Pull requests
 
-1. The menu entry, the chosen start screen with the owner's work, and the screens for missing and empty.
-2. One project: versions, the viewer's answers, and Approve.
-3. Clips, GIFs and films play.
-4. Make pictures, and choose the AI.
-5. Mark a spot, and before and after.
-6. Motion, saved as a GIF or video.
-7. Reels and films on a timeline.
-8. Series.
+1. The menu entry, the chosen start screen, and Install Frame.
+2. The Library, folders, and naming a film or series, if the owner says yes to the drawings.
+3. One project: versions, the viewer's answers, and Approve.
+4. Clips, GIFs and films play.
+5. Make pictures, and choose the AI.
+6. Mark a spot, and before and after.
+7. Motion, saved as a GIF or video.
+8. Reels and films on a timeline.
+9. Series.
 
 ## What Frame needs first
 
-| For | Needed in Frame |
-|---|---|
-| 1 and 2 | `status` and `show` in JSON, and an approval that takes the file's fingerprint |
-| 4 | The safe sending command, with Grok as one of several tools |
-| 8 | A series: people, places and a look shared by episodes. Frame has nothing like it today |
+| For | Needed in Frame | On 2027-01-01 |
+|---|---|---|
+| 2 and 3 | `status` and `show` in JSON, and an approval that takes the file's fingerprint | Being written |
+| 5 | The safe sending command, with Grok as one of several | Written. Tried on a stand-in only |
+| 6 | Asking an AI to change only the marked spot | A change made elsewhere can be checked and kept. Asking for it isn't there |
+| 8 | A reel: several short upright clips with words and sound, without a film's ten steps | Missing. Frame has single clips and whole films |
+| 9 | A series: episodes in one folder that share characters, places and a look, and a check that they still match | Missing. Episodes can share a folder, but each has its own list of characters |
+| 9 | Recognising a face from shot to shot | Missing. It needs another tool |
+
+Folders, names and the Library need nothing from Frame.
 
 ## Honest limits
 
 - **Another program can still write "approved" into Frame's files.** Studio shows such an approval as not made in Studio.
 - **Only Grok would be ready at the start.** Every other AI works by hand until it has been added, one at a time.
 - **An AI can move more than the marked part.** Frame can check that and say so, but can't prevent it.
-- **Serving clips from the app's own address is not tried yet.** That is the first thing to do in the third pull request.
+- **Serving clips from the app's own address is not tried yet.** That is the first thing to do in the fourth pull request.
 - The parts that Instagram's buttons cover are drawn roughly here. They need real measurements.

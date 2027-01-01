@@ -11,7 +11,7 @@ import type { GuiPart } from "../src/gui/index.js";
 
 // Phase 8 item 23j added `paused-runs` (the owner's Resume); item 23s `discard-attempt` (the owner's Discard), last.
 // lq1 added `run-queue` (the owner's run queue); D143 added `detect` (what this Mac has), last.
-const PART_NAMES = ["tasks", "playbook-history", "schedules", "memory", "budget-audit", "settings", "paused-runs", "discard-attempt", "run-queue", "detect", "usage-alerts", "token-limits", "automations"];
+const PART_NAMES = ["tasks", "playbook-history", "schedules", "memory", "budget-audit", "settings", "paused-runs", "discard-attempt", "run-queue", "detect", "usage-alerts", "token-limits", "automations", "frame"];
 
 describe("the gui feature (phase 7 foundation)", () => {
   it("is tenth in the registry, after integrations and before gateway, browser and automate (last), and merges with no conflict", () => {
@@ -24,7 +24,7 @@ describe("the gui feature (phase 7 foundation)", () => {
     expect(mergeContributions(SHIPPED_CONTRIBUTIONS, PHASE1_RESERVED).contributors.at(-4)).toBe("gui");
   });
 
-  it("names its thirteen parts in a fixed order: tasks, playbook-history, schedules, memory, budget-audit, settings, paused-runs, discard-attempt, run-queue, detect, usage-alerts, token-limits, automations", () => {
+  it("names its fourteen parts in a fixed order: tasks, playbook-history, schedules, memory, budget-audit, settings, paused-runs, discard-attempt, run-queue, detect, usage-alerts, token-limits, automations, frame", () => {
     expect(GUI_NAME).toBe("gui");
     expect(GUI_PARTS.map((p) => p.name)).toEqual(PART_NAMES);
     expect(Object.isFrozen(GUI_PARTS)).toBe(true);

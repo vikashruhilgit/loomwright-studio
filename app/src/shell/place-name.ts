@@ -14,6 +14,7 @@ const SCREENS: Readonly<Record<string, string>> = {
   integrations: "Integrations",
   tasks: "Tasks",
   loomwright: "Loomwright",
+  frame: "Frame",
   automations: "Automations",
   playbooks: "Automations",
   schedules: "Schedules & triggers",
