@@ -41,7 +41,8 @@
 // launchd can't restart it in a loop or at next login, and the previous agent
 // comes back (upgrade rollback): install keeps the plist it overwrote and the same-version
 // install copy it replaced until the start check passes, and a failed check (or a
-// failed bootstrap) restores both and loads the previous kernel again. With no
+// failed bootstrap) restores both, and the database the new kernel changed
+// (`store-copy.ts`), and loads the previous kernel again. With no
 // previous agent the plist is removed and the output says no kernel is running.
 //
 // launchctl's stdout is read only for `launchctl print` in the start check,
@@ -77,6 +78,7 @@ import { AUTH_PROVIDER_ENV, authProviderFromEnv } from "../auth/provider-env.js"
 import { BUILD_CONFIG_FILENAME, carriedBuildValuesWarning, carryBuildConfig, plistDistDir, readBuildConfigObject } from "./build-config.js";
 import { isProtectedPath, protectedLocationsText } from "../protected-paths.js";
 import { DATA_DIR_ENV, resolveDataDir } from "../store/store.js";
+import { keepStore, restoreStore } from "./store-copy.js";
 
 /** The agent's launchd label. */
 export const SERVICE_LABEL = "com.loomwright.studio.kernel";
@@ -917,10 +919,12 @@ export function installService(options: ServiceOptions = {}, deps: ServiceDeps =
       bootout(r);
       waitUntilBootedOut(r);
     }
+    // No kernel runs here: the old one is gone, the new one not started. Without a previous agent there is no kernel to go back to.
+    if (previousPlist !== undefined) keepDatabase(dataDir, appRoot);
     errLogOffset = fileSize(join(logs, STDERR_LOG_FILENAME));
     bootstrap(r, path);
   } catch (err) {
-    throw new ServiceError(`${firstLine(err)}${restoreAfterFailedLoad(r, previous)}`);
+    throw new ServiceError(`${firstLine(err)}${restoreAfterFailedLoad(r, dataDir, previous)}`);
   }
   return {
     label: SERVICE_LABEL,
@@ -934,6 +938,15 @@ export function installService(options: ServiceOptions = {}, deps: ServiceDeps =
     errLogOffset,
     ...(carry === undefined ? {} : { carriedBuildValues: carry.carried }),
   };
+}
+
+/** `keepStore` with a failure as one line: it ends the install, which then puts the previous agent back. */
+function keepDatabase(dataDir: string, appRoot: string): void {
+  try {
+    keepStore(dataDir, appRoot);
+  } catch (err) {
+    throw new ServiceError(`studio service: copying the database before the new kernel starts failed: ${firstLine(err)}`);
+  }
 }
 
 /** A file's content, or `undefined` when it does not exist. */
@@ -975,7 +988,7 @@ function restorePreviousFiles(r: Resolved, previous: PreviousAgent & { plist: st
  * and is gone now, load it again. Returns the clause the error line ends with
  * ("" when there was no previous agent: the new plist stays, as before).
  */
-function restoreAfterFailedLoad(r: Resolved, previous: PreviousAgent): string {
+function restoreAfterFailedLoad(r: Resolved, dataDir: string, previous: PreviousAgent): string {
   const { plist } = previous;
   if (plist === undefined) return "";
   const path = plistPath(r.homeDir);
@@ -985,13 +998,16 @@ function restoreAfterFailedLoad(r: Resolved, previous: PreviousAgent): string {
     return `; restoring the previous agent failed too: ${firstLine(err)}`;
   }
   if (!previous.loaded) return `; restored the previous ${path} (not loaded, as before)`;
+  let database: string | undefined;
   try {
     if (isLoaded(r)) return `; restored the previous ${path}; the previous kernel is still loaded`;
+    // The new kernel never started, but one from an interrupted install may have changed the database.
+    database = restoreStore(dataDir, dirname(previous.appDir));
     bootstrap(r, path);
   } catch (err) {
     return `; restored the previous ${path}, but loading it failed: ${firstLine(err)}`;
   }
-  return `; restored the previous agent (${path}) and loaded it again (not checked: run studio status)`;
+  return `; restored the previous agent (${path}) and loaded it again (not checked: run studio status)${database === undefined ? "" : `; ${database}`}`;
 }
 
 /** What `verifyServiceStart` reads to tell the new kernel is answering; the CLI's own deps. */
@@ -1237,12 +1253,20 @@ function rollBack(r: Resolved, dataDir: string, previous: PreviousAgent | undefi
     lines.push(`studio service: restored the previous agent's files (${restored}), but the new agent may still be loaded`);
     return { lines, loaded: false };
   }
+  let database: string | undefined;
+  try {
+    waitUntilBootedOut(r);
+    database = restoreStore(dataDir, dirname(previous.appDir));
+  } catch (err) {
+    lines.push(`studio service: restored the previous agent's files (${restored}), but not its database: ${firstLine(err)}`, NONE_RUNNING);
+    return { lines, loaded: false };
+  }
+  if (database !== undefined) lines.push(`studio service: ${database}`);
   if (!previous.loaded) {
     lines.push(`studio service: restored the previous ${restored} (it was not loaded before this install, so it is not loaded now)`, NONE_RUNNING);
     return { lines, loaded: false };
   }
   try {
-    waitUntilBootedOut(r);
     bootstrap(r, path);
   } catch (err) {
     lines.push(`studio service: restored the previous agent (${restored}), but loading it failed: ${firstLine(err)}`, NONE_RUNNING);
