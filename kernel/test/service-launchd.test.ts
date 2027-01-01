@@ -1454,6 +1454,32 @@ describe("the database in the way back", () => {
     expect(read(replaced()).notes).toEqual(["before", "by the new kernel"]);
   });
 
+  it("an interrupted install that migrated, then one that can't load its kernel with none running: the old kernel's database is back", () => {
+    installService({ dataDir, sourceRoot, env: {} }, launchctl({ loaded: true }).deps);
+    write(dataDir, MIGRATE);
+    const l = launchctl({ fail: "bootstrap" });
+    const message = thrown(() => installService({ dataDir, sourceRoot, env: {} }, l.deps));
+    expect(message).toContain("(not loaded, as before); restored the database from before this install");
+    expect(message).not.toContain("\n");
+    expect(read(dataDir)).toEqual({ versions: [1], notes: ["before"] });
+    expect(read(replaced()).notes).toEqual(["before", "by the new kernel"]);
+  });
+
+  it("the same when launchd has the new kernel after all: its database isn't changed under it", () => {
+    installService({ dataDir, sourceRoot, env: {} }, launchctl({ loaded: true }).deps);
+    write(dataDir, MIGRATE);
+    const l = launchctl({ fail: "bootstrap" });
+    let tried = false;
+    const exec: ServiceExec = (file, args, options) => {
+      if (args[0] === "bootstrap") tried = true;
+      return tried && args[0] === "print" ? { status: 0, stderr: "", stdout: "" } : (l.deps.exec as ServiceExec)(file, args, options);
+    };
+    const message = thrown(() => installService({ dataDir, sourceRoot, env: {} }, { ...l.deps, exec }));
+    expect(message).toContain("a kernel is loaded, so the database stays as it is");
+    expect(read(dataDir).versions).toEqual([1, 2]);
+    expect(existsSync(kept())).toBe(true);
+  });
+
   it("an interrupted install that didn't migrate: the next install copies the database as it is now", async () => {
     installService({ dataDir, sourceRoot, env: {} }, launchctl({ loaded: true }).deps);
     write(dataDir, "INSERT INTO notes VALUES ('days later');");
