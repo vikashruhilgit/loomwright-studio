@@ -58,9 +58,13 @@ it.skipIf(process.getuid?.() === 0)("says that there is more where it may not lo
 it("gives no number for a folder that changed while it was counted", async () => {
   for (let i = 0; i < 400; i++) put(1, "deep", `f${i}`);
   const going = countFolder(home, FILM);
-  for (let i = 0; i < 50; i++) {
-    put(1, `new${i}`);
+  let counting = true;
+  void going.finally(() => (counting = false));
+  // Something comes and goes for as long as it counts: a busy computer may begin late.
+  while (counting) {
+    put(1, "new");
     await new Promise((go) => setImmediate(go));
+    rmSync(at("new"));
   }
   expect((await going)?.steady).toBe(false);
   let steady = false;
