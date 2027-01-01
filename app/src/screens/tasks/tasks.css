@@ -257,8 +257,8 @@
   outline-offset: 2px;
 }
 .tasks-card-wait {
-  border-left: 5px solid transparent;
-  background: linear-gradient(to right, var(--attention-edge) 5px, var(--surface) 5px) border-box;
+  padding-left: var(--space-4);
+  background: var(--waits);
 }
 .tasks-card[aria-disabled="true"] {
   cursor: default;

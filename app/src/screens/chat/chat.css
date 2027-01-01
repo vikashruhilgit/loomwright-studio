@@ -189,10 +189,9 @@
   box-shadow: none;
 }
 .chat-charter {
-  border-left: 5px solid transparent;
-  background: linear-gradient(to right, var(--attention-edge) 5px, var(--surface) 5px) border-box;
+  background: var(--waits);
 }
-/* What waits says so in the strip's colour. */
+/* What waits says so in the bar's colour. */
 .chat-charter .chat-card-meta {
   color: var(--attention);
 }
@@ -345,7 +344,8 @@
   color: var(--ink);
 }
 .chat-kernel[data-tone="attention"] {
-  border-left-color: var(--attention-edge);
+  border-left-color: transparent;
+  background: var(--waits-bar), var(--surface-sunken);
 }
 .chat-quote[data-unfinished] {
   border-left-color: var(--danger);

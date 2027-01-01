@@ -7,9 +7,9 @@ Studio's own pages with made-up data, drawn in a headless browser. Pages are add
 | `team-before` | Team as it was, with outlines |
 | `team` | Team now: the page and the sidebar are one surface, cards are raised, the bottom bar floats |
 | `search` | Search over Team |
-| `chat` | Chat: a card that waits on the owner has the amber strip |
+| `chat` | Chat: a card that waits on the owner has the amber bar |
 | `approvals` | Approvals, with a merge that waits |
-| `tasks` | Tasks: the strip only on what waits |
+| `tasks` | Tasks: the bar only on what waits |
 | `automations` | Automations |
 | `more-contrast` | The computer asks for more contrast: real edges come back |
 | `contrast-theme` | A Windows contrast theme |
