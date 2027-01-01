@@ -36,6 +36,8 @@ As built: [the Library](built-library.webp), [in the dark](built-library-dark.we
 - What was made is listed once Frame 0.5.0 is installed. Until then the Library shows the folders and the named films and series, and says why.
 - Copying something from one film to another isn't built, so the page doesn't mention it.
 
+**Selecting, moving and deleting several things, and their size (D342),** as built: [some selected](built-select.webp) ([dark](built-select-dark.webp), [narrow](built-select-narrow.webp)), [Move to](built-select-move.webp) ([dark](built-select-move-dark.webp)), [the one question before a delete](built-select-delete.webp) ([dark](built-select-delete-dark.webp)), [one that couldn't go](built-select-partly.webp), [inside a film](built-select-film.webp). It wasn't drawn first: the bar follows the floating row of the approved shape and quality drawing. In these pictures the kernel's own routes moved real folders in a scratch home with a Trash of its own, and a small script stood in for Frame.
+
 | Studio's job | Frame's job |
 |---|---|
 | The Library, folders, names and order. One folder on disk for each film or series, and starting Frame inside it | Making, checking, fixing and recording approvals, inside the folder it was started in |
@@ -110,7 +112,7 @@ Tried the same day with Frame's own code, 0.5.0 and 0.6.0: an approval went thro
 
 - **Follows:** D9, D31, D32, D191, D199, D225, D243, D336.
 - **Extends:** D62, to installing Frame.
-- **Recorded as** D338, D339 and D340. The `media-src` rule gets its own decision with the fourth pull request.
+- **Recorded as** D338, D339, D340 and D342. The `media-src` rule gets its own decision with the fourth pull request.
 
 ## Pull requests
 
