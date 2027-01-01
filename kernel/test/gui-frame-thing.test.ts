@@ -111,7 +111,7 @@ describe("one thing", () => {
     expect(view).toMatchObject({ item: ITEM, name: "mug", kind: "still", project: null, words: "a red mug", best: "v1", approved: null, finished: null });
     expect(view.versions).toEqual([
       {
-        id: "v1", moves: false, sha: SHA, maker: "grok", rejected: null, blocked: null, faults: FAULTS, picture: expect.stringMatching(/^[0-9a-f]{32}$/),
+        id: "v1", moves: false, sha: SHA, maker: "grok", rejected: null, blocked: null, faults: FAULTS, picture: expect.stringMatching(/^[0-9a-f]{32}$/), clip: null,
         seen: [{ text: "A red mug", unwanted: false, answer: "no", saw: "it is blue" }, { text: "Writing", unwanted: true, answer: "no", saw: "a word" }],
       },
     ]);
@@ -200,7 +200,7 @@ describe("one thing", () => {
 });
 
 describe("serving a picture", () => {
-  const listed = (file = "frame-work/mug/versions/v1.png", sha: string | null = SHA) => ({ dir: SHARED_DIR, folder: "frame-work/mug", file, mark: "", sha });
+  const listed = (file = "frame-work/mug/versions/v1.png", sha: string | null = SHA) => ({ dir: SHARED_DIR, folders: ["frame-work/mug"], file, mark: "", sha });
   const read = (file?: string, sha?: string | null) => readPicture(home, "Frame", listed(file, sha));
 
   it("gives the bytes Frame listed, and nothing for a key it didn't", async () => {

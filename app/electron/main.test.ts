@@ -45,12 +45,15 @@ const electron = vi.hoisted(() => {
   const talk = { open: 0, opened: 0 };
   // What the app told its keeper, on Windows.
   const keeper: string[] = [];
+  // The addresses of its own it told Electron about, and answers.
+  const schemes: unknown[] = [];
   const events = new Map<string, ((...args: unknown[]) => void)[]>();
   const on = (name: string, listener: unknown): void => void events.set(name, [...(events.get(name) ?? []), listener as (...args: unknown[]) => void]);
   Object.assign(process, { getSystemVersion: () => "26.0" });
   return {
     talk,
     keeper,
+    schemes,
     events,
     on,
     mic,
@@ -222,8 +225,10 @@ vi.mock("electron", () => {
         setPermissionRequestHandler: (handler: (c: unknown, p: string, decide: (ok: boolean) => void) => void) => {
           electron.permission = handler;
         },
+        protocol: { handle: (scheme: string) => void electron.schemes.push(`answers ${scheme}`) },
       },
     },
+    protocol: { registerSchemesAsPrivileged: (schemes: unknown) => void electron.schemes.push(schemes) },
     Tray: class {
       on(): void {}
       setImage(): void {}
@@ -345,6 +350,10 @@ describe("the main window", () => {
     expect(electron.mic.status).toBe(process.platform === "darwin" ? "granted" : "not-determined");
     expect(answers()).toHaveLength(3 * (every.length + 4));
     expect(new Set(answers())).toEqual(new Set([false]));
+  });
+
+  it("has one address of its own, which may stream and nothing more", () => {
+    expect(electron.schemes).toEqual([[{ scheme: "frame-clip", privileges: { standard: true, stream: true } }], "answers frame-clip"]);
   });
 
   it("handles exactly the bridge's channels, and refuses a caller that is not its window", async () => {

@@ -472,7 +472,7 @@ export function createFrameMakeRoutes(desk: FrameDesk): readonly ContributedRout
     let questions = brief.text;
     if (waiting.some((v) => !/^v[1-9]\d{0,5}$/.test(v.id))) return unseen("Frame lists a version this Studio can't read");
     for (const v of waiting) {
-      const got = await forViewer(desk, { dir: SHARED_DIR, folder, file: v.file, mark: v.sha, sha: v.sha });
+      const got = await forViewer(desk, { dir: SHARED_DIR, folders: [folder], file: v.file, mark: v.sha, sha: v.sha });
       const line = new RegExp(`^${v.id}: /.*$`, "m");
       if (!line.test(questions)) return unseen("Frame's questions aren't about the pictures it listed");
       if (typeof got === "object" && "data" in got) {
@@ -505,7 +505,7 @@ export function createFrameMakeRoutes(desk: FrameDesk): readonly ContributedRout
     const ids: string[] = [];
     for (const v of Array.isArray(answer.versions) ? (answer.versions as readonly unknown[]) : []) {
       if (!isObject(v) || typeof v.id !== "string" || typeof v.file !== "string" || typeof v.sha !== "string" || !/^[0-9a-f]{64}$/.test(v.sha) || typeof v.view !== "string") return "Frame's answer can't be read";
-      const real: ListedPicture = { dir: SHARED_DIR, folder, file: v.file, mark: v.sha, sha: v.sha };
+      const real: ListedPicture = { dir: SHARED_DIR, folders: [folder], file: v.file, mark: v.sha, sha: v.sha };
       const got = v.view === v.file ? null : await readPicture(desk.home, desk.rootName, real);
       if (typeof got === "string") return `a picture can't be shown to it: ${got}`;
       const picture = await forViewer(desk, got === null ? real : { ...real, file: v.view, sha: null });
