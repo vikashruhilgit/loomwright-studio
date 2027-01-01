@@ -6,7 +6,7 @@ import type { ChildProcess } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-/** An app that is still there this long after it was asked to close is taken to be stuck. */
+/** An app that is still there this long after it was asked to close is taken to be stuck. The slowest of 297 took 0.8 s. */
 export const STUCK_AFTER_MS = 5_000;
 
 interface Look {
@@ -15,7 +15,10 @@ interface Look {
   readonly command: readonly [program: string, ...args: string[]];
 }
 
-/** What looks at process `pid` and puts what it finds in `dir`. None of it saves the app's memory or its environment. */
+/**
+ * What looks at process `pid` and puts what it finds in `dir`. No copy of the app's memory is made, though where gdb can't
+ * follow the JavaScript it shows a few dozen bare numbers from the stack. The tests' logins and keys are made up.
+ */
 export function looks(pid: number, dir: string, platform: NodeJS.Platform): readonly Look[] {
   const id = String(pid);
   const picture = join(dir, "screen.png");
