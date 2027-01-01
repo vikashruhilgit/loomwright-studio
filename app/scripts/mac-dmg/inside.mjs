@@ -45,6 +45,8 @@ const KEYS = [
   ["a GitHub token", /\bgithub_pat_[A-Za-z0-9_]{60,}/],
   ["a Slack token", /\bxox[abeprs]-\d{8,}-[A-Za-z0-9-]{20,}/],
 ];
+const PIECE = 8 * 1024 * 1024;
+const LONGEST_KEY = 1024;
 /** Files that hold an owner's data or settings wherever they are. `build-config.json` names the owner's Slack app. */
 const NAMES = /(^|\/)(studio\.db(-wal|-shm|-journal)?|studio\.lock(\.pid)?|api\.json|build-config\.json|\.npmrc|\.netrc|\.env(\.[^/]*)?)$/;
 
@@ -56,7 +58,11 @@ export function privateIn(path, bytes, places) {
   const found = [];
   if (NAMES.test(path)) found.push(`${path} doesn't belong in a build`);
   if (places.some((place) => bytes.includes(place))) found.push(`${path} names a folder of the Mac it was built on`);
-  const text = bytes.toString("latin1");
-  for (const [what, shape] of KEYS) if (shape.test(text)) found.push(`${path} has what looks like ${what} in it`);
-  return found;
+  const keys = new Set();
+  // In pieces, because some files are bigger than the longest text there can be. Each goes on a little into the next one.
+  for (let at = 0; at < bytes.length; at += PIECE) {
+    const text = bytes.toString("latin1", at, Math.min(bytes.length, at + PIECE + LONGEST_KEY));
+    for (const [what, shape] of KEYS) if (shape.test(text)) keys.add(what);
+  }
+  return [...found, ...[...keys].map((what) => `${path} has what looks like ${what} in it`)];
 }

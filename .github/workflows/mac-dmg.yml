@@ -64,6 +64,10 @@ jobs:
           if ls -d "$home/Library/Caches/loomwright-studio-dmg/build."*; then echo "the copy of the code is still there" >&2; exit 1; fi
           echo "DMG_HOME=$home" >> "$GITHUB_ENV"
 
+      - name: All that the build said
+        if: failure()
+        run: grep -vE '^ *[0-9]+: 0x' "$RUNNER_TEMP/home of someone/Library/Caches/loomwright-studio-dmg/last-failure.log" | tail -n 200 || true
+
       # A step that fails: it says so, leaves no DMG and no copy of the code, and the DMG from before stays.
       - name: A build that fails cleans up after itself
         run: |

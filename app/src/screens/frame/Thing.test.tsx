@@ -12,7 +12,7 @@ const version = (id: string, extra: Partial<FrameVersion> = {}): FrameVersion =>
   seen: [{ text: "One red mug", unwanted: false, answer: "yes", saw: "a red mug" }, { text: "Writing", unwanted: true, answer: "yes", saw: "" }], ...extra,
 });
 const BLUE = version("v2", { sha: "b".repeat(64), faults: ["One red mug (it is blue)", "Odd: two handles"], seen: [{ text: "One red mug", unwanted: false, answer: "no", saw: "it is blue" }, { text: "Writing", unwanted: true, answer: "yes", saw: "" }] });
-const thing = (extra: Partial<FrameThing> = {}): FrameThing => ({ item: "made:photo:mug", name: "mug", kind: "still", project: null, words: "a red mug", versions: [version("v1"), BLUE], best: "v1", approved: null, finished: null, ...extra });
+const thing = (extra: Partial<FrameThing> = {}): FrameThing => ({ item: "made:photo:mug", name: "mug", kind: "still", project: null, words: "a red mug", versions: [version("v1"), BLUE], best: "v1", approved: null, finished: null, unfinished: false, finish_message: null, making: null, ...extra });
 const item = (id: string, kind: FrameItem["kind"], name: string, extra: Partial<FrameItem> = {}): FrameItem => ({ id, kind, name, folder: null, at: null, who: "done", picture: null, inside: null, gone: false, ...extra });
 const MADE: FrameLibraryResponse["made"] = { state: "ok", version: "0.5.0", reason: null };
 const said = (status: number, error: string) => ({ ok: false, status, body: { error, message: error } }) as never;
@@ -46,11 +46,11 @@ describe("the Library's pictures", () => {
     fake.route("GET /frame/library", () => ok({ folders: [], items: [item("made:photo:mug", "still", "mug", { picture: "lib-1" }), item("made:photo:cup", "still", "cup", { picture: "gone" }), item("made:photo:new", "still", "new", { who: "approved" })], made: MADE }));
     open("#/frame/library");
     const tile = async (name: string) => (await screen.findByText(name)).closest("li") as HTMLElement;
-    await waitFor(async () => expect((await tile("mug")).querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,QUJD"));
+    await waitFor(async () => expect((await tile("Mug")).querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,QUJD"));
     await waitFor(() => expect(fake.requestsTo("GET /frame/picture/:key").map((r) => r.req.params?.key).sort()).toEqual(["gone", "lib-1"]));
-    expect((await tile("cup")).querySelector("img")).toBeNull();
-    expect((await tile("cup")).querySelector("svg")).not.toBeNull();
-    expect((await tile("new")).textContent).toContain("Approved, being finished");
+    expect((await tile("Cup")).querySelector("img")).toBeNull();
+    expect((await tile("Cup")).querySelector("svg")).not.toBeNull();
+    expect((await tile("New")).textContent).toContain("Approved, being finished");
   });
 
   it("opens a thing and comes back to the same list, and opens nothing that has no page", async () => {
@@ -58,11 +58,11 @@ describe("the Library's pictures", () => {
     fake.route("GET /frame/thing", () => ok(thing()));
     open("#/frame/library");
     fireEvent.click(await screen.findByRole("button", { name: /^Stills/ }));
-    expect(screen.queryByText("short")).toBeNull();
+    expect(screen.queryByText("Short")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /^Everything/ }));
-    for (const name of ["short", "odd", "lost"]) expect(screen.getByText(name).closest("button")).toBeNull();
+    for (const name of ["Short", "Odd", "lost"]) expect(screen.getByText(name).closest("button")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /^Stills/ }));
-    fireEvent.click(screen.getByText("mug"));
+    fireEvent.click(screen.getByText("Mug"));
     await screen.findByTestId("frame-thing");
     await waitFor(() => expect(fake.requestsTo("GET /frame/thing")[0]?.req.query).toEqual({ item: "made:photo:mug" }));
     fireEvent.click(screen.getByRole("button", { name: "‹ Library" }));
@@ -74,7 +74,7 @@ describe("the Library's pictures", () => {
     fake.route("GET /frame/projects/:id", () => ok(now));
     fake.route("GET /frame/thing", () => ok(thing({ name: "mira", project: { id: 7, name: "Red umbrella" } })));
     open("#/frame/library/project/7");
-    fireEvent.click(await screen.findByText("mira"));
+    fireEvent.click(await screen.findByText("Mira"));
     fireEvent.click(await screen.findByRole("button", { name: "‹ Red umbrella" }));
     await screen.findByTestId("frame-project");
     now = { ...now, items: [], made: { state: "old", version: "0.4.0", reason: null } };
@@ -138,6 +138,17 @@ describe("one thing", () => {
     expect(sent()).toEqual([{ item: "made:photo:mug", version: "v2", sha: BLUE.sha, accept: BLUE.faults }]);
   });
 
+  it("doesn't say that nothing was approved when Frame's answer was lost", async () => {
+    openThing(() => thing());
+    fake.route("POST /frame/approve", () => said(502, "approval_unknown"));
+    fireEvent.load(await large("Version 1"));
+    await waitFor(() => expect(press()?.disabled).toBe(false));
+    fireEvent.click(press() as HTMLElement);
+    const problem = (await screen.findByTestId("frame-thing-problem")).textContent;
+    expect(problem).toContain("Studio can't tell if that worked");
+    expect(problem).not.toContain("othing was approved");
+  });
+
   it("can't approve a picture that can't be shown", async () => {
     fake.route("GET /frame/picture/:key", () => said(404, "picture_not_shown"));
     openThing();
@@ -168,5 +179,58 @@ describe("one thing", () => {
     fake.route("GET /frame/thing", () => said(409, "frame_unavailable"));
     open("#/frame/library/thing/made%3Aphoto%3Amug");
     await screen.findByTestId("frame-thing-read");
+  });
+
+  it("says when no fresh viewer has looked, why, and asks for one only on a press", async () => {
+    let now = thing({ versions: [version("v1", { seen: [], blocked: "viewer" })], best: null, making: { id: 3, status: "done", message: null, look_message: "it ended without an answer" } });
+    openThing(() => now);
+    fake.route("POST /frame/making/:id/look", () => {
+      now = { ...now, making: { id: 3, status: "looking", message: null, look_message: null } };
+      return ok({});
+    });
+    const note = await screen.findByTestId("frame-unseen");
+    expect(note.textContent).toContain("it ended without an answer");
+    expect(note.textContent).toContain("It uses Claude tokens.");
+    expect(fake.requestsTo("POST /frame/making/:id/look")).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Have them looked at" }));
+    await screen.findByText(/A fresh viewer is looking/);
+    expect(screen.queryByTestId("frame-unseen")).toBeNull();
+    expect(fake.requestsTo("POST /frame/making/:id/look").map((r) => r.req.params)).toEqual([{ id: "3" }]);
+  });
+
+  it("says when the finished file failed, and makes it on a press", async () => {
+    let now = thing({ approved: { version: "v1", here: true, current: true }, unfinished: true });
+    openThing(() => now);
+    let works = false;
+    fake.route("POST /frame/finish", () => ok(works ? (now = { ...now, unfinished: false }) : { ...now, finish_message: "the disk is full" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Make the finished file" }));
+    await waitFor(() => expect(screen.getByTestId("frame-unfinished").textContent).toContain("the disk is full"));
+    works = true;
+    fireEvent.click(screen.getByRole("button", { name: "Make the finished file" }));
+    await waitFor(() => expect(screen.queryByTestId("frame-unfinished")).toBeNull());
+  });
+
+  it("offers no new look where none could help, and says why", async () => {
+    const large = version("v2", { seen: null, blocked: "too_large" });
+    const made = { id: 3, status: "done", message: null, look_message: null } as const;
+    openThing(() => thing({ versions: [version("v1"), large], making: made }));
+    expect((await screen.findByTestId("frame-unfit")).textContent).toBe("Version 2 is too large for a fresh viewer to look at, so it can’t be checked or approved here. Asking again wouldn’t change that. You can still approve another one.");
+    expect(screen.queryByRole("button", { name: "Have them looked at" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Version 2, not looked at yet" }));
+    await screen.findByText(/Its file is too large for a fresh viewer/);
+    expect(press()).toBeNull();
+    cleanup();
+    // One that only waits can still be looked at.
+    openThing(() => thing({ versions: [version("v1", { seen: null, blocked: "viewer" }), large], making: made }));
+    expect((await screen.findByTestId("frame-unseen")).textContent).toContain("No fresh viewer has looked at version 1 yet.");
+    expect(screen.getByRole("button", { name: "Have them looked at" })).toBeTruthy();
+  });
+
+  it("says so where nobody has looked, and reads a name as words", async () => {
+    openThing(() => thing({ name: "one-red-mug-on-a-wooden-table-2", versions: [version("v1", { seen: [] }), version("v2", { seen: null })] }));
+    await screen.findByRole("heading", { name: "One red mug on a wooden table 2" });
+    const strip = within(screen.getByRole("group", { name: "Versions" }));
+    expect(strip.getAllByRole("button").map((b) => b.textContent)).toEqual(["Not looked at yet", "Not looked at yet"]);
+    expect(screen.queryByRole("button", { name: "What a fresh viewer saw" })).toBeNull();
   });
 });
