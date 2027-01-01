@@ -1,0 +1,77 @@
+name: Studio's DMG
+
+# Makes the DMG for another Mac with the owner's own command (docs/architecture/mac-dmg.md), from a clean home folder,
+# and tries what comes out. Claude's tool is inside, so nothing is uploaded from here (D276).
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - .github/workflows/mac-dmg.yml
+      - scripts/make-mac-dmg.sh
+      - app/build/**
+      - app/electron/**
+      - app/listener/**
+      - app/wallet/**
+      - app/floating-window/**
+      - app/scripts/**
+      - app/src/screens/mac-setup/**
+      - app/package.json
+      - app/package-lock.json
+      - kernel/scripts/**
+      - kernel/src/service/**
+      - kernel/src/store/**
+      - kernel/package.json
+      - kernel/package-lock.json
+  pull_request:
+    branches: [main]
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-dmg-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  dmg:
+    name: DMG on a Mac
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # As on the owner's Mac: a checkout on some other branch, with a file that isn't saved in Git and one that is changed.
+      # The home folder is a new one, so its name is found if it gets into the DMG.
+      - name: Make a DMG with the owner's command
+        run: |
+          set -euo pipefail
+          home="$RUNNER_TEMP/home of someone"
+          mkdir -p "$home"
+          git checkout -q -b somewhere-else
+          echo "not saved" > unsaved.txt
+          echo "changed" >> README.md
+          before="$(git status --porcelain; git rev-parse HEAD; git stash list; git worktree list)"
+          git show HEAD:scripts/make-mac-dmg.sh > "$RUNNER_TEMP/make.sh"
+          HOME="$home" bash -s -- --commit HEAD < "$RUNNER_TEMP/make.sh"
+          test "$before" = "$(git status --porcelain; git rev-parse HEAD; git stash list; git worktree list)"
+          ls -l "$home/Studio DMGs"
+          test "$(ls "$home/Studio DMGs" | wc -l)" -eq 1
+          if ls -d "$home/Library/Caches/loomwright-studio-dmg/build."*; then echo "the copy of the code is still there" >&2; exit 1; fi
+          echo "DMG_HOME=$home" >> "$GITHUB_ENV"
+
+      # A step that fails: it says so, leaves no DMG and no copy of the code, and the DMG from before stays.
+      - name: A build that fails cleans up after itself
+        run: |
+          set -euo pipefail
+          git config user.name ci
+          git config user.email ci@example.invalid
+          sed -i '' 's/"better-sqlite3": "[^"]*"/"better-sqlite3": "0.0.0-not-there"/' kernel/package.json
+          git commit -qam "broken on purpose"
+          if HOME="$DMG_HOME" bash -s -- --commit HEAD < "$RUNNER_TEMP/make.sh" 2> "$RUNNER_TEMP/said"; then echo "it should have failed" >&2; exit 1; fi
+          cat "$RUNNER_TEMP/said"
+          grep -q "No DMG was made: a step of the build failed" "$RUNNER_TEMP/said"
+          test "$(ls "$DMG_HOME/Studio DMGs" | wc -l)" -eq 1
+          if ls -d "$DMG_HOME/Library/Caches/loomwright-studio-dmg/build."*; then exit 1; fi
+          git reset -q --hard HEAD~1
