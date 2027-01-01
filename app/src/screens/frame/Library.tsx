@@ -14,9 +14,9 @@ import { send, usePolledRead } from "../loomwright/cockpit-api";
 import { replyFailed } from "../schedules/model";
 import { Glyph } from "./glyphs";
 import { NameDialog } from "./NameDialog";
-import { NameProject, TAKEN } from "./NameProject";
+import { TAKEN } from "./NameProject";
 import { Tile, count } from "./Tile";
-import { FRAME_HASH } from "./useHash";
+import { FRAME_HASH, nameHash } from "./useHash";
 
 const KINDS = [
   ["still", "Stills", "No stills yet."],
@@ -49,7 +49,7 @@ export function missingWords({ state, version, reason }: FrameLibraryResponse["m
 }
 
 /** The one dialog open, if any. */
-type Asking = { readonly what: "new-folder" | "rename-folder" | "remove-folder" } | { readonly what: "film" | "series" } | { readonly what: "rename"; readonly item: FrameItem };
+type Asking = { readonly what: "new-folder" | "rename-folder" | "remove-folder" } | { readonly what: "rename"; readonly item: FrameItem };
 
 export function Library({ api, pollMs, view, setView }: { readonly api: StudioBridge; readonly pollMs: number; readonly view: LibraryView; readonly setView: Dispatch<SetStateAction<LibraryView>> }) {
   const { read, reload } = usePolledRead<FrameLibraryResponse>("frame-library", () => send(api, { method: "GET", path: "/frame/library" }), () => false, pollMs);
@@ -137,7 +137,7 @@ export function Library({ api, pollMs, view, setView }: { readonly api: StudioBr
           </>
         )}
         <span />
-        {here === "film" || here === "series" ? <Button onClick={() => setAsking({ what: here })}>{`Name a ${here}`}</Button> : null}
+        {here === "film" || here === "series" ? <Button onClick={() => navigate(nameHash(here))}>{`Name a ${here}`}</Button> : null}
         <SelectField label="Sort" labelHidden value={byName ? "name" : "new"} onChange={(event) => setView((v) => ({ ...v, byName: event.target.value === "name" }))}>
           <option value="new">Newest first</option>
           <option value="name">By name</option>
@@ -170,7 +170,6 @@ export function Library({ api, pollMs, view, setView }: { readonly api: StudioBr
           ))}
         </ul>
       </section>
-      {asking?.what === "film" || asking?.what === "series" ? <NameProject api={api} kind={asking.what} onDone={done} onCancel={() => setAsking(null)} /> : null}
       {asking?.what === "new-folder" ? (
         <NameDialog
           api={api}

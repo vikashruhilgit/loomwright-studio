@@ -15,6 +15,8 @@ import { LIBRARY_HASH, projectHash } from "./useHash";
 
 const READ = { action: "Open it", request: "GET /frame/thing", undone: "its versions can’t be shown", check: "Studio tries again by itself." };
 const APPROVE = { action: "Approve the picture", request: "POST /frame/approve", undone: "nothing was approved", check: "Look at the picture again before you press it again." };
+const FINISH = { action: "Make the finished file", request: "POST /frame/finish", undone: "it isn’t made", check: "See what this page says before you press it again." };
+const LOOK = { action: "Have it looked at", request: "POST /frame/making/:id/look", undone: "nobody looks at it", check: "See what this page says before you press it again." };
 const FINISHED = "finished";
 
 /** Why the version on show can't be approved. */
@@ -69,7 +71,7 @@ function Seen({ version }: { readonly version: FrameVersion }) {
 }
 
 export function Thing({ api, pollMs, item }: { readonly api: StudioBridge; readonly pollMs: number; readonly item: string }) {
-  const { read, reload } = usePolledRead<FrameThing>(`frame-thing-${item}`, () => send(api, { method: "GET", path: "/frame/thing", query: { item } }), () => false, pollMs);
+  const { read, reload } = usePolledRead<FrameThing>(`frame-thing-${item}`, () => send(api, { method: "GET", path: "/frame/thing", query: { item } }), (t) => t.making?.status === "looking" || t.making?.status === "making", pollMs);
   const [picked, setPicked] = useState<string | null>(null);
   const [seen, setSeen] = useState(false);
   /** The picture on the screen now, or the one that couldn't be shown. */
@@ -77,9 +79,14 @@ export function Thing({ api, pollMs, item }: { readonly api: StudioBridge; reado
   const [asking, setAsking] = useState<FrameVersion | null>(null);
   const [sending, setSending] = useState(false);
   const [problem, setProblem] = useState<Failure | null>(null);
+  /** Why the finished file couldn't be made, from the press just now. */
+  const [finishing, setFinishing] = useState<string | null>(null);
 
   const thing = read.lastOk;
   const versions = thing?.versions ?? [];
+  const making = thing?.making ?? null;
+  const looking = making?.status === "looking";
+  const unseen = making !== null && !looking && making.status !== "making" && versions.some((v) => v.blocked === "viewer");
   const approved = thing?.approved ?? null;
   const has = (id: string | null | undefined): boolean => versions.some((v) => v.id === id) || (id === FINISHED && thing?.finished != null);
   const shown = [picked, FINISHED, approved?.version, thing?.best, versions.at(-1)?.id].find(has) ?? null;
@@ -93,8 +100,26 @@ export function Thing({ api, pollMs, item }: { readonly api: StudioBridge; reado
     setAsking(null);
     setSending(true);
     setProblem(null);
-    const reply = await send(api, { method: "POST", path: "/frame/approve", body: { item, version: v.id, sha: v.sha, accept: v.faults } });
+    const reply = await send<FrameThing>(api, { method: "POST", path: "/frame/approve", body: { item, version: v.id, sha: v.sha, accept: v.faults } });
     if (reply.kind !== "ok") setProblem(replyFailed(reply, APPROVE));
+    else setFinishing(reply.body.finish_message);
+    setSending(false);
+    reload();
+  };
+  const finish = async (): Promise<void> => {
+    setSending(true);
+    setProblem(null);
+    const reply = await send<FrameThing>(api, { method: "POST", path: "/frame/finish", body: { item } });
+    if (reply.kind !== "ok") setProblem(replyFailed(reply, FINISH));
+    else setFinishing(reply.body.finish_message);
+    setSending(false);
+    reload();
+  };
+  const look = async (id: number): Promise<void> => {
+    setSending(true);
+    setProblem(null);
+    const reply = await send(api, { method: "POST", path: "/frame/making/:id/look", params: { id: String(id) } });
+    if (reply.kind !== "ok") setProblem(replyFailed(reply, LOOK));
     setSending(false);
     reload();
   };
@@ -124,6 +149,30 @@ export function Thing({ api, pollMs, item }: { readonly api: StudioBridge; reado
       {approved !== null && !approved.current ? (
         <p className="frame-thing-note" role="status">
           The approved picture’s file has changed since it was approved.
+        </p>
+      ) : null}
+      {making?.message == null ? null : (
+        <p className="frame-thing-note" role="status" data-testid="frame-fewer">
+          Not every picture was made: {making.message}. What was sent may have counted against your plan, and Studio doesn’t send it again by itself.
+        </p>
+      )}
+      {making?.status === "making" ? <p role="status">More pictures are being made.</p> : null}
+      {looking ? <p role="status">A fresh viewer is looking at the pictures. You can approve one after that.</p> : null}
+      {unseen && making !== null ? (
+        <p className="frame-thing-note" role="status" data-testid="frame-unseen">
+          No fresh viewer has looked at these pictures yet{making.look_message === null ? "" : `: ${making.look_message}`}. One has to, before you can approve one.{" "}
+          <Button size="row" loading={sending} onClick={() => void look(making.id)}>
+            Have them looked at
+          </Button>{" "}
+          It uses Claude tokens.
+        </p>
+      ) : null}
+      {thing?.unfinished === true && approved?.here === true ? (
+        <p className="frame-thing-note" role="status" data-testid="frame-unfinished">
+          You approved it, but its finished file isn’t made{finishing === null ? "" : `: ${finishing}`}.{" "}
+          <Button size="row" loading={sending} onClick={() => void finish()}>
+            Make the finished file
+          </Button>
         </p>
       ) : null}
       <FailureText failure={problem} testId="frame-thing-problem" />

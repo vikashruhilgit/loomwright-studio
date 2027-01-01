@@ -49,11 +49,16 @@ describe("the page", () => {
     await screen.findByTestId("frame-ready");
   });
 
-  it("offers nothing to type into or press that would do nothing", async () => {
+  it("has the idea box for a still, and says plainly what can't be made here yet", async () => {
     open(() => HERE);
-    expect((await screen.findByTestId("frame-ready")).textContent).toContain("Frame 0.4.0 is installed. You can’t make things from this page yet");
-    expect(screen.queryByRole("textbox")).toBeNull();
-    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Library", "Still", "Moving", "Reel", "Film", "Series"]);
+    const kinds = ["Still", "Moving", "Reel", "Film", "Series"];
+    await screen.findByLabelText("Your idea");
+    for (const [name, extra] of [["Moving", []], ["Reel", []], ["Film", ["Name a film"]], ["Series", ["Name a series"]]] as const) {
+      fireEvent.click(screen.getByRole("button", { name }));
+      expect(screen.getByTestId("frame-ready").textContent).toContain("can’t be made from this page yet");
+      expect(screen.queryByRole("textbox")).toBeNull();
+      expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Library", ...kinds, ...extra]);
+    }
   });
 
   it("says when Frame is switched off, and when nobody can tell, and offers no install for either", async () => {
@@ -127,12 +132,12 @@ describe("naming a film or a series", () => {
     }
     fireEvent.click(screen.getByRole("button", { name: "Series" }));
     fireEvent.click(screen.getByRole("button", { name: "Name a series" }));
-    const dialog = within(screen.getByRole("dialog"));
-    fireEvent.click(dialog.getByRole("button", { name: "Create series" }));
-    expect(dialog.getByText("Give it a name first.")).toBeTruthy();
-    expect(fake.requestsTo("POST /frame/projects")).toHaveLength(0);
-    fireEvent.change(dialog.getByLabelText("Name of the series"), { target: { value: "Night market" } });
-    fireEvent.submit(screen.getByTestId("frame-naming"));
+    const create = await screen.findByRole<HTMLButtonElement>("button", { name: "Create series" });
+    expect(create.disabled).toBe(true);
+    // No shape, quality or AI to choose: nothing could take it yet.
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["‹ Frame", "Create series"]);
+    fireEvent.change(screen.getByLabelText("Name of the series"), { target: { value: "Night market" } });
+    fireEvent.click(create);
     await screen.findByTestId("frame-library");
     expect(fake.requestsTo("POST /frame/projects").map((r) => r.req.body)).toEqual([{ kind: "series", name: "Night market" }]);
   });
@@ -143,7 +148,7 @@ describe("naming a film or a series", () => {
     fake.route("POST /frame/projects", () => said(409, error));
     fireEvent.click(screen.getByRole("button", { name: "Film" }));
     fireEvent.click(screen.getByRole("button", { name: "Name a film" }));
-    const field = screen.getByLabelText<HTMLInputElement>("Name of the film");
+    const field = await screen.findByLabelText<HTMLInputElement>("Name of the film");
     fireEvent.change(field, { target: { value: "Red umbrella" } });
     fireEvent.click(screen.getByRole("button", { name: "Create film" }));
     await screen.findByText("A film or series already has that name.");

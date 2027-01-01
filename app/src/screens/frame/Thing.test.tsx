@@ -169,4 +169,33 @@ describe("one thing", () => {
     open("#/frame/library/thing/made%3Aphoto%3Amug");
     await screen.findByTestId("frame-thing-read");
   });
+
+  it("says when no fresh viewer has looked, why, and asks for one only on a press", async () => {
+    let now = thing({ versions: [version("v1", { seen: [], blocked: "viewer" })], best: null, making: { id: 3, status: "done", message: null, look_message: "it ended without an answer" } });
+    openThing(() => now);
+    fake.route("POST /frame/making/:id/look", () => {
+      now = { ...now, making: { id: 3, status: "looking", message: null, look_message: null } };
+      return ok({});
+    });
+    const note = await screen.findByTestId("frame-unseen");
+    expect(note.textContent).toContain("it ended without an answer");
+    expect(note.textContent).toContain("It uses Claude tokens.");
+    expect(fake.requestsTo("POST /frame/making/:id/look")).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Have them looked at" }));
+    await screen.findByText(/A fresh viewer is looking/);
+    expect(screen.queryByTestId("frame-unseen")).toBeNull();
+    expect(fake.requestsTo("POST /frame/making/:id/look").map((r) => r.req.params)).toEqual([{ id: "3" }]);
+  });
+
+  it("says when the finished file failed, and makes it on a press", async () => {
+    let now = thing({ approved: { version: "v1", here: true, current: true }, unfinished: true });
+    openThing(() => now);
+    let works = false;
+    fake.route("POST /frame/finish", () => ok(works ? (now = { ...now, unfinished: false }) : { ...now, finish_message: "the disk is full" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Make the finished file" }));
+    await waitFor(() => expect(screen.getByTestId("frame-unfinished").textContent).toContain("the disk is full"));
+    works = true;
+    fireEvent.click(screen.getByRole("button", { name: "Make the finished file" }));
+    await waitFor(() => expect(screen.queryByTestId("frame-unfinished")).toBeNull());
+  });
 });
