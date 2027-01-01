@@ -5,7 +5,7 @@
 // `FLOATING_REST_SECONDS`: how long the rest is measured, 60 unless said. `FLOATING_PICTURES`: a folder for pictures of it.
 import { execFileSync, spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -35,6 +35,7 @@ interface Said {
   /** The middle of its text field. */
   readonly at: Spot;
   readonly seen?: readonly number[];
+  readonly fonts?: boolean;
 }
 /** The app the owner works in: on a Mac an app of its own, elsewhere a plain window. */
 interface OtherApp {
@@ -291,6 +292,37 @@ test("it stays away from an app that fills the screen", async () => {
   await expect.poll(seen, { timeout: 10_000 }).toBe(true);
 });
 
+interface TraceEvent {
+  readonly name: string;
+  readonly ph: string;
+  readonly pid: number;
+  readonly ts: number;
+  readonly args?: { readonly elementCount?: number; readonly data?: { readonly reason?: string } };
+}
+/**
+ * What a page drew by itself, and how often it laid its words anew because the computer's fonts changed. A Mac tells every app of
+ * that at any moment (a font it fetched, or one that was installed), and each page then draws once, whoever wrote it. Only such a
+ * frame is set apart: Chromium names the fonts as its reason, no element got another look, and each step came once.
+ */
+function drawn(events: readonly TraceEvent[], pid: number): { readonly own: string[]; readonly forFonts: number } {
+  const frames: TraceEvent[][] = [[]];
+  for (const event of events.filter((e) => e.pid === pid).sort((a, b) => a.ts - b.ts)) {
+    if (event.name === "AnimationFrame" && event.ph === "b") frames.push([]);
+    frames.at(-1)?.push(event);
+  }
+  const own: string[] = [];
+  let forFonts = 0;
+  for (const frame of frames) {
+    const steps = frame.filter((e) => ["Paint", "Commit", "Layerize", "UpdateLayoutTree"].includes(e.name));
+    const names = steps.map((e) => e.name);
+    const fonts = frame.some((e) => e.name === "LayoutInvalidationTracking" && e.args?.data?.reason === "Fonts changed");
+    const looks = steps.filter((e) => e.name === "UpdateLayoutTree" && e.args?.elementCount !== 0);
+    if (fonts && looks.length === 0 && new Set(names).size === names.length) forFonts += 1;
+    else own.push(...names);
+  }
+  return { own, forFonts };
+}
+
 test("at rest it draws nothing and takes next to nothing", async () => {
   // Or the quiet talk goes on hold while it is measured.
   await studio.evaluate(() => (window as unknown as { api: StudioBridge }).api.talk?.setLimits({ quiet: null }));
@@ -335,23 +367,32 @@ test("at rest it draws nothing and takes next to nothing", async () => {
   const wholeBefore = ((total(stillWithout, "cpu") - total(without, "cpu")) / (REST_MS / 2_000)) * 100;
   const memory = total(end, "mb") - total(stillWithout, "mb");
 
-  // How often it draws, on its own: the recording itself takes some CPU.
-  const trace = await app.evaluate(async ({ contentTracing }, ms) => {
-    await contentTracing.startRecording({ included_categories: ["devtools.timeline"], excluded_categories: ["*"] });
+  // How often it draws, on its own: the recording itself takes some CPU. Meanwhile the Mac gets a font, which shows that the one
+  // drawing it asks for is known from the window's own.
+  const recorded = app.evaluate(async ({ contentTracing }, ms) => {
+    await contentTracing.startRecording({ included_categories: ["devtools.timeline", "disabled-by-default-devtools.timeline.invalidationTracking"], excluded_categories: ["*"] });
     await new Promise((done) => setTimeout(done, ms));
     return contentTracing.stopRecording();
   }, 10_000);
-  const events = (JSON.parse(readFileSync(trace, "utf8")) as { traceEvents: { name: string; pid: number }[] }).traceEvents;
-  const paints = events.filter((e) => e.pid === end.float && ["Paint", "Commit", "Layerize", "UpdateLayoutTree"].includes(e.name)).length;
+  if (MAC) {
+    await studio.waitForTimeout(4_000);
+    copyFileSync("/System/Library/Fonts/Supplemental/Andale Mono.ttf", join(dir, "added.ttf"));
+    other.tell(`fonts ${join(dir, "added.ttf")}`);
+    await expect.poll(() => other.said().fonts).toBe(true);
+  }
+  const trace = await recorded;
+  const { traceEvents: events } = JSON.parse(readFileSync(trace, "utf8")) as { traceEvents: TraceEvent[] };
+  const { own: paints, forFonts } = drawn(events, end.float ?? 0);
   rmSync(trace, { force: true });
 
-  const figures = { seconds: REST_MS / 1_000, ownCpuPercent: cpu, wholeAppCpuPercent: wholeCpu, wholeAppCpuPercentWithout: wholeBefore, moreMemoryMb: memory, ownMemoryMb: own(end)?.mb, paintsIn10Seconds: paints, eventsInTheRecording: events.length, processes: end.all };
+  const figures = { seconds: REST_MS / 1_000, ownCpuPercent: cpu, wholeAppCpuPercent: wholeCpu, wholeAppCpuPercentWithout: wholeBefore, moreMemoryMb: memory, ownMemoryMb: own(end)?.mb, paintsIn10Seconds: paints, drawnForFonts: forFonts, eventsInTheRecording: events.length, processes: end.all };
   console.log(`floating at rest: ${JSON.stringify(figures)}`);
   if (PICTURES !== undefined) {
     mkdirSync(PICTURES, { recursive: true });
     writeFileSync(join(PICTURES, "rest.json"), `${JSON.stringify(figures, null, 2)}\n`);
   }
-  expect(paints).toBe(0);
+  expect(paints).toEqual([]);
+  if (MAC) expect(forFonts).toBeGreaterThan(0);
   // 0.05 to 0.10 on GitHub's Mac, by how busy it is: 30 to 60 ms in a minute.
   expect(cpu).toBeLessThan(0.2);
   expect(memory).toBeLessThan(60);
