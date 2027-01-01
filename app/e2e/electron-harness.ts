@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import { _electron as electron } from "@playwright/test";
 import type { ElectronApplication, Page } from "@playwright/test";
 import { HIDDEN_WINDOW_ENV, hidesAppWindow } from "../electron/hidden-window";
+import { watchClosing } from "./closing-evidence";
 
 // No slash at the end: on Windows Playwright starts Electron through a shell, where the last one of `"C:\app\"` escapes
 // the closing quote. Electron is then given a folder that isn't there, and no window ever comes.
@@ -49,6 +50,17 @@ function endWithRunner(app: ElectronApplication): ElectronApplication {
   return app;
 }
 
+/** On GitHub's machines, an app that is still there long after `close()` leaves a stack and a picture in `test-results`. */
+function seenClosing(app: ElectronApplication): ElectronApplication {
+  const started = app.process();
+  const close = app.close.bind(app);
+  app.close = () => {
+    watchClosing(started, join(APP_DIR, "test-results"));
+    return close();
+  };
+  return app;
+}
+
 /** This process's environment without its unset keys, the shape `electron.launch({ env })` takes. */
 export function processEnv(): Record<string, string> {
   const env: Record<string, string> = {};
@@ -68,7 +80,7 @@ export async function launchApp(env: Readonly<Record<string, string>>, profile?:
   const hidden: Record<string, string> = hidesAppWindow(process.env, process.platform) ? { [HIDDEN_WINDOW_ENV]: "1" } : {};
   // On Windows a second Studio on one profile hands over to the first and ends, so each launch there has its own.
   if (process.platform === "win32") profile ??= mkdtempSync(join(tmpdir(), "studio-e2e-profile-"));
-  return endWithRunner(await electron.launch({ args: [...(profile === undefined ? [] : [`--user-data-dir=${profile}`]), ...switches, APP_DIR, ...args, ...NO_REOPEN], cwd: APP_DIR, env: { ...env, ...hidden } }));
+  return seenClosing(endWithRunner(await electron.launch({ args: [...(profile === undefined ? [] : [`--user-data-dir=${profile}`]), ...switches, APP_DIR, ...args, ...NO_REOPEN], cwd: APP_DIR, env: { ...env, ...hidden } })));
 }
 
 /**
@@ -121,7 +133,7 @@ export async function launchGallery(
   const env = { ...processEnv(), E2E_GALLERY: JSON.stringify({ ...target, ...size }) };
   let app: ElectronApplication | undefined;
   try {
-    app = endWithRunner(await electron.launch({ args: [main, ...NO_REOPEN], cwd: APP_DIR, env }));
+    app = seenClosing(endWithRunner(await electron.launch({ args: [main, ...NO_REOPEN], cwd: APP_DIR, env })));
     const page = await app.firstWindow();
     const launched = app;
     return {

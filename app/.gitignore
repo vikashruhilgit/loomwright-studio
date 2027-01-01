@@ -6,5 +6,6 @@ dist-wallet/
 dist-floating-window/
 release/
 test-results/
+test-results-left-open/
 test-results-first-start/
 playwright-report/
