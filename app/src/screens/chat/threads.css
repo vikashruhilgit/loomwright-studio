@@ -284,8 +284,6 @@
   font: inherit;
   cursor: pointer;
 }
-.chat-seg button + button {
-}
 .chat-seg button[aria-pressed="true"] {
   background: var(--key);
   color: var(--accent);

@@ -322,8 +322,6 @@
   background: var(--attention-soft);
   color: var(--ink);
 }
-.approvals-charter-raw[open] {
-}
 /* The Show full details icon is the control: the summary is never drawn. */
 .approvals-charter-raw-summary {
   display: none;
@@ -384,6 +382,15 @@
   background: linear-gradient(to right, var(--attention-edge) 5px, var(--surface) 5px) border-box;
   overflow: hidden;
   box-shadow: var(--shadow-1);
+}
+/* Inside a card that has the strip already. */
+.eventcard-approval .approvals-merge {
+  border-left: 1px solid var(--edge);
+  background: var(--inset);
+  box-shadow: none;
+}
+.loomwright-items .approvals-merge {
+  box-shadow: none;
 }
 .approvals-merge-head {
   padding: var(--space-3) var(--space-4) 0;
