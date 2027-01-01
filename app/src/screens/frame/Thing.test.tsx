@@ -138,6 +138,17 @@ describe("one thing", () => {
     expect(sent()).toEqual([{ item: "made:photo:mug", version: "v2", sha: BLUE.sha, accept: BLUE.faults }]);
   });
 
+  it("doesn't say that nothing was approved when Frame's answer was lost", async () => {
+    openThing(() => thing());
+    fake.route("POST /frame/approve", () => said(502, "approval_unknown"));
+    fireEvent.load(await large("Version 1"));
+    await waitFor(() => expect(press()?.disabled).toBe(false));
+    fireEvent.click(press() as HTMLElement);
+    const problem = (await screen.findByTestId("frame-thing-problem")).textContent;
+    expect(problem).toContain("Studio can't tell if that worked");
+    expect(problem).not.toContain("othing was approved");
+  });
+
   it("can't approve a picture that can't be shown", async () => {
     fake.route("GET /frame/picture/:key", () => said(404, "picture_not_shown"));
     openThing();

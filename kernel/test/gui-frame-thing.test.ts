@@ -371,7 +371,7 @@ describe("approving", () => {
   it("keeps the press when Frame's answer is lost, so the page never says nobody pressed", async () => {
     one();
     writeFileSync(shared("lost"), "");
-    expect(said(await approve())).toEqual([409, "approval_unknown"]);
+    expect(said(await approve())).toEqual([502, "approval_unknown"]);
     expect(events(env.store, "frame_approve_pressed")).toMatchObject([{ payload: { item: ITEM, version: "v1", sha: SHA } }]);
     expect(await look()).toMatchObject({ approved: { version: "v1", here: true }, unfinished: true });
     // The finished file can be made from there.

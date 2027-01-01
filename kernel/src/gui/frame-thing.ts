@@ -227,7 +227,8 @@ export function createFrameThingRoutes(desk: FrameDesk, shelf: PictureShelf): re
     if (!r.ok) {
       const answer = answerOf(r.text);
       // Without a no of Frame's own, nobody knows: it may have been written down before the answer was lost.
-      if (typeof answer === "string") return refused(409, "approval_unknown", `Frame didn't answer (${r.reason}), so it may be approved or not`);
+      // Not a 4xx: the page reads those as "nothing was approved".
+      if (typeof answer === "string") return refused(502, "approval_unknown", `Frame didn't answer (${r.reason}), so it may be approved or not`);
       appendEvent(req.store, "frame_not_approved", NO_REF, about, req.now().toISOString());
       return refused(409, "not_approved", `Frame didn't approve it: ${text(answer.error, 300) || r.reason}`);
     }
