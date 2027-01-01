@@ -374,16 +374,15 @@
   max-height: none;
 }
 
-/* The merge approval card (docs/design/mockups/phase-8.html `.mcard` and `.gate`): the amber strip while it waits, a header, the facts, the gate line. */
+/* The merge approval card (docs/design/mockups/phase-8.html `.mcard` and `.gate`): the amber bar while it waits, a header, the facts, the gate line. */
 .approvals-merge {
   border: 1px solid var(--edge);
-  border-left: 5px solid transparent;
   border-radius: var(--radius-md);
-  background: linear-gradient(to right, var(--attention-edge) 5px, var(--surface) 5px) border-box;
+  background: var(--waits);
   overflow: hidden;
   box-shadow: var(--shadow-1);
 }
-/* Inside a card that has the strip already. */
+/* Inside a card that has the bar already. */
 .eventcard-approval .approvals-merge {
   border-left: 1px solid var(--edge);
   background: var(--inset);
@@ -982,7 +981,7 @@
   gap: var(--space-1);
   margin: 0;
   padding: var(--space-3) var(--space-4);
-  border-left: 3px solid var(--attention-edge);
+  background: var(--waits-bar);
   overflow-wrap: anywhere;
 }
 .approvals-email-question p {

@@ -16,8 +16,13 @@
   box-shadow: var(--shadow-lift);
 }
 .ticket-card-wait {
-  border-left: 5px solid transparent;
-  background: linear-gradient(to right, var(--attention-edge) 5px, var(--surface) 5px) border-box;
+  padding-left: var(--space-3);
+  background: var(--waits);
+}
+/* The line over the foot stops short of the bar. */
+.ticket-card-wait > .ticket-face,
+.ticket-card-wait > .ticket-foot {
+  padding-left: var(--space-1);
 }
 .ticket-card .ticket-face {
   border: 0;
