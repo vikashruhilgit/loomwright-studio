@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { access, constants, mkdir, mkdtemp, open, readFile, readdir, rm, stat, statfs } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { join, posix } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { MacTools } from "../../src/api/mac-setup";
@@ -69,8 +69,8 @@ export function agentOf(json: string): Agent | undefined {
 
 /** A DMG's kernel runs on the Node that was copied beside it. One from a checkout runs on a Node of the Mac. */
 export function kernelOf({ program: [node, daemon] }: Agent): Exclude<InstalledKernel, string> {
-  const folder = daemon?.endsWith("/dist/daemon.js") === true ? dirname(dirname(daemon)) : undefined;
-  return { ours: folder !== undefined && node === join(folder, "runtime", "node"), version: folder === undefined ? undefined : basename(folder) };
+  const folder = daemon?.endsWith("/dist/daemon.js") === true ? posix.dirname(posix.dirname(daemon)) : undefined;
+  return { ours: folder !== undefined && node === `${folder}/runtime/node`, version: folder === undefined ? undefined : posix.basename(folder) };
 }
 
 const exit = (command: string, args: readonly string[], env?: NodeJS.ProcessEnv): Promise<{ readonly code: number | null; readonly out: string }> =>
