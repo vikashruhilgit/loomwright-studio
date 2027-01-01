@@ -18,9 +18,12 @@ describe("CONTRACT_ROUTES", () => {
     }
   });
 
-  it("holds a PUT only on the memory write, the two Settings auth writes (D42), the away setting's write (D51), the Loomwright cockpit's mode write (lc-1) and its refresh schedule write (lc-2), the run queue's limit (lq1), a project's Manager slot (lq2), its question routing and help hold (lq3), the run provider (lq8), the unattended-update switch (D66), the machine-watch switch (D70), a project's merge-overlap policy (D80), a project's wave PR switch (D99), a gateway channel's text mode (D77), the lane watchdog's setting (D87), D119's lane limit and project merge setting, a project's AI routing Save (D148), D151's project cleanup setting, D161's usage checks, D162's repeat-wake limit, D175's lanes-at-once default, the usage window (D322), and D327's choice at a token limit", () => {
+  it("holds a PUT only on the memory write, the two Settings auth writes (D42), the away setting's write (D51), the Loomwright cockpit's mode write (lc-1) and its refresh schedule write (lc-2), the run queue's limit (lq1), a project's Manager slot (lq2), its question routing and help hold (lq3), the run provider (lq8), the unattended-update switch (D66), the machine-watch switch (D70), a project's merge-overlap policy (D80), a project's wave PR switch (D99), a gateway channel's text mode (D77), the lane watchdog's setting (D87), D119's lane limit and project merge setting, a project's AI routing Save (D148), D151's project cleanup setting, D161's usage checks, D162's repeat-wake limit, D175's lanes-at-once default, the usage window (D322), D327's choice at a token limit, and Frame's Library (D339)", () => {
     const puts = CONTRACT_ROUTES.filter((r) => r.method === "PUT");
     expect(puts.map((r) => `${r.method} ${r.path} ${r.origin}`)).toEqual([
+      "PUT /frame/library/folders/:id d339",
+      "PUT /frame/library/place d339",
+      "PUT /frame/projects/:id d339",
       "PUT /memory/file p7-item-06",
       "PUT /budget/usage-checks d161",
       "PUT /budget/limits/choice d327",
@@ -59,9 +62,9 @@ describe("CONTRACT_ROUTES", () => {
     ]);
   });
 
-  it("holds a DELETE only on the owner's skill file delete (D52)", () => {
+  it("holds a DELETE only on the owner's skill file delete (D52) and a Library folder's removal (D339)", () => {
     const deletes = CONTRACT_ROUTES.filter((r) => r.method === "DELETE");
-    expect(deletes.map((r) => `${r.method} ${r.path} ${r.origin}`)).toEqual(["DELETE /memory/file d52"]);
+    expect(deletes.map((r) => `${r.method} ${r.path} ${r.origin}`)).toEqual(["DELETE /frame/library/folders/:id d339", "DELETE /memory/file d52"]);
   });
 
   it("is frozen", () => {

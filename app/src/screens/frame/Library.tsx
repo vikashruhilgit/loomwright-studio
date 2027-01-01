@@ -8,6 +8,7 @@ import { Button } from "../../components/Button/Button";
 import { Dialog } from "../../components/Dialog/Dialog";
 import { FailureText } from "../../components/Failure/Failure";
 import type { Failure } from "../../components/Failure/failure-model";
+import { SelectField } from "../../components/Input/Input";
 import { navigate } from "../chat/model";
 import { send, usePolledRead } from "../loomwright/cockpit-api";
 import { replyFailed } from "../schedules/model";
@@ -95,14 +96,14 @@ function Tile({ item, folders, busy, onMove, onRename, onDrag }: {
       {words === "" ? null : <span className="frame-quiet">{words}</span>}
       <div className="frame-tile-do">
         {folders.length === 0 ? null : (
-          <select aria-label={`Folder for ${item.name}`} value={item.folder ?? ""} disabled={busy} onChange={(event) => onMove(event.target.value === "" ? null : Number(event.target.value))}>
+          <SelectField label={`Folder for ${item.name}`} labelHidden value={item.folder ?? ""} disabled={busy} onChange={(event) => onMove(event.target.value === "" ? null : Number(event.target.value))}>
             <option value="">In no folder</option>
             {folders.map((f) => (
               <option key={f.id} value={f.id}>
                 {f.name}
               </option>
             ))}
-          </select>
+          </SelectField>
         )}
         {project ? (
           <Button size="row" variant="ghost" onClick={onRename} aria-label={`Rename ${item.name}`}>
@@ -204,10 +205,10 @@ export function Library({ api, pollMs }: { readonly api: StudioBridge; readonly 
         )}
         <span />
         {here === "film" || here === "series" ? <Button onClick={() => setAsking({ what: here })}>{`Name a ${here}`}</Button> : null}
-        <select aria-label="Sort" value={byName ? "name" : "new"} onChange={(event) => setByName(event.target.value === "name")}>
+        <SelectField label="Sort" labelHidden value={byName ? "name" : "new"} onChange={(event) => setByName(event.target.value === "name")}>
           <option value="new">Newest first</option>
           <option value="name">By name</option>
-        </select>
+        </SelectField>
         <Button onClick={() => setAsking({ what: "new-folder" })}>New folder</Button>
       </header>
       <nav aria-label="What to show">
