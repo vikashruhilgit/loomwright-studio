@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -93,5 +93,24 @@ describe("a build's name", () => {
     writeFileSync(join(dir, "dist", "other.js"), "");
     expect(buildName(dir)).not.toBe(first);
     expect(filesIn(dir)).toEqual(["dist/daemon.js", "dist/other.js"]);
+  });
+
+  // The disk has a link to the Mac's own Applications folder, and nothing in there is the DMG's. A PC needs a right for links.
+  it.skipIf(process.platform === "win32")("never goes into a link: it is one entry, and its target is part of the name", () => {
+    const outside = mkdtempSync(join(tmpdir(), "outside-"));
+    writeFileSync(join(outside, "someone's.txt"), "one");
+    mkdirSync(join(dir, "Versions", "A"), { recursive: true });
+    writeFileSync(join(dir, "Versions", "A", "lib"), "");
+    symlinkSync(outside, join(dir, "Applications"));
+    symlinkSync("A", join(dir, "Versions", "Current"));
+    symlinkSync("nowhere", join(dir, "broken"));
+    expect(filesIn(dir)).toEqual(["Applications", "Versions/A/lib", "Versions/Current", "broken", "dist/daemon.js"]);
+    const name = buildName(dir);
+    writeFileSync(join(outside, "someone's.txt"), "two");
+    expect(buildName(dir)).toBe(name);
+    rmSync(join(dir, "Versions", "Current"));
+    symlinkSync("B", join(dir, "Versions", "Current"));
+    expect(buildName(dir)).not.toBe(name);
+    rmSync(outside, { recursive: true });
   });
 });

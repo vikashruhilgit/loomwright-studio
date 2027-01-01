@@ -1,7 +1,7 @@
 // What `package-mac-dmg.mjs` and `check-mac-dmg.mjs` both need to know about the files that go into the DMG.
 import { createHash } from "node:crypto";
 import { lstatSync, readFileSync, readdirSync, readlinkSync } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { join } from "node:path";
 
 export const NODE = JSON.parse(readFileSync(new URL("node.json", import.meta.url), "utf8"));
 /** In the app's Resources. The first start checks the archive by the checksum beside it (app/electron/setup/mac.ts). */
@@ -10,12 +10,14 @@ export const ABOUT = "studio-kernel.json";
 
 export const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
-/** Every file and link under `dir`, by its path from there with `/`, in a fixed order. */
+/**
+ * Every file and link under `dir`, by its path from there with `/`, in a fixed order. A link is one entry and never gone
+ * into: the disk has one to the Mac's own Applications folder. `readdirSync`'s `recursive` does go into links.
+ */
 export function filesIn(dir) {
-  return readdirSync(dir, { recursive: true, withFileTypes: true })
-    .filter((entry) => !entry.isDirectory())
-    .map((entry) => relative(dir, join(entry.parentPath, entry.name)).replaceAll(sep, "/"))
-    .sort();
+  const under = (from) =>
+    readdirSync(join(dir, from), { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? under(`${from}${entry.name}/`) : [`${from}${entry.name}`]));
+  return under("").sort();
 }
 
 /** One name for all that is in `dir`: paths, rights and contents. The same code gives the same name. */
