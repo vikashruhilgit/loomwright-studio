@@ -226,8 +226,8 @@ input[type="range"],
   /* Over what is beside it, so its shadow falls on the page. */
   position: relative;
   z-index: 5;
-  height: 36px;
-  margin: 0 10px 10px;
+  height: var(--dock-height);
+  margin: 0 var(--dock-gap) var(--dock-gap);
   padding: 0 10px;
   border: 1px solid var(--edge);
   border-radius: var(--radius-lg);
