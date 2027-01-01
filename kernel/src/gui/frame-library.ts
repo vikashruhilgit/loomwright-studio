@@ -81,6 +81,8 @@ interface Made {
   /** The owner said yes, and only the finished file is still to be made. */
   readonly approved: boolean;
   readonly picture: string | null;
+  /** That picture's fingerprint, from a Frame that gives one (0.6.0). */
+  readonly sha: string | null;
   readonly changed: string | null;
 }
 
@@ -98,7 +100,7 @@ export function readAnswer(text: string): readonly Made[] | string {
     const known = p.type === null || (typeof p.type === "string" && Object.hasOwn(KIND_OF, p.type));
     if (!known || !WHO.includes(p.who)) return `its answer says something of ${p.name} that this Studio doesn't know`;
     const at = typeof p.changed === "string" ? Date.parse(p.changed) : Number.NaN;
-    made.push({ name: p.name, type: p.type as Made["type"], who: p.who as FrameWho, approved: p.do === "finish" && p.who === "working", picture: typeof p.picture === "string" && p.picture !== "" ? p.picture : null, changed: Number.isNaN(at) ? null : new Date(at).toISOString() });
+    made.push({ name: p.name, type: p.type as Made["type"], who: p.who as FrameWho, approved: p.do === "finish" && p.who === "working", picture: typeof p.picture === "string" && p.picture !== "" ? p.picture : null, sha: typeof p.picture_sha === "string" && /^[0-9a-f]{64}$/.test(p.picture_sha) ? p.picture_sha : null, changed: Number.isNaN(at) ? null : new Date(at).toISOString() });
   }
   return made;
 }
@@ -146,7 +148,7 @@ export function createFrameLibraryRoutes(deps: FrameAskDeps = {}): readonly Cont
   const says = (m: Made): FrameSays => (m.approved ? "approved" : m.who);
   /** The keys of a folder's pictures, in the order of its things. */
   const picturesOf = (dir: string, list: readonly Made[]): readonly (string | null)[] =>
-    shelf.put(`folder:${dir}`, list.map((m): ListedPicture | null => (m.picture === null || m.type === null || !THING_NAME.test(m.name) ? null : { dir, folder: `${m.type === "film" ? "stories" : "frame-work"}/${m.name}`, file: m.picture, mark: m.changed ?? "", sha: null })));
+    shelf.put(`folder:${dir}`, list.map((m): ListedPicture | null => (m.picture === null || m.type === null || !THING_NAME.test(m.name) ? null : { dir, folder: `${m.type === "film" ? "stories" : "frame-work"}/${m.name}`, file: m.picture, mark: m.sha ?? m.changed ?? "", sha: m.sha })));
   const itemOf = (m: Made, picture: string | null, folder: number | null, project?: number): FrameItem => ({ id: thingId(m, project), kind: m.type === null ? "unknown" : KIND_OF[m.type], name: m.name, folder, at: m.changed, who: says(m), picture, inside: null, gone: false });
 
   async function view(store: Store): Promise<FrameLibraryView> {

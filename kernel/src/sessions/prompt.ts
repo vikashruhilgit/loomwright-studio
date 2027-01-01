@@ -9,7 +9,7 @@ import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 
 /** A picture beside the words, for a session that only reads what the owner sent (D302). */
 export interface SessionPicture {
-  readonly type: "image/png" | "image/jpeg";
+  readonly type: "image/png" | "image/jpeg" | "image/webp";
   /** As base64. */
   readonly data: string;
   readonly width: number;
