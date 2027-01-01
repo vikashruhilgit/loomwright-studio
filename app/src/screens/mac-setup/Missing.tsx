@@ -25,6 +25,7 @@ function useFirstProject(api: StudioBridge) {
     const reply = await send<unknown>(api, { method: "POST", path: "/workspaces", body: { path } });
     setBusy(false);
     if (reply.kind === "ok") setSaved(path.split("/").pop() ?? path);
+    else if (reply.kind === "refused" && reply.error === "not_checkout") setFailure({ text: "This folder doesn't use Git, so it can't be a project yet. Choose one that does, or add it later in Settings." });
     else setFailure({ text: "This folder couldn't be added. Choose another one, or add it later in Settings." });
   };
   return { saved, failure, busy, choose };
@@ -88,7 +89,7 @@ export function Missing({ api, tools, press }: { readonly api: StudioBridge; rea
             n={5}
             done={false}
             title="Your first project"
-            note="A folder on this Mac."
+            note="A folder on this Mac that uses Git, such as one you cloned."
             end={
               <Button size="row" loading={project.busy} onClick={() => void project.choose()}>
                 Choose folder

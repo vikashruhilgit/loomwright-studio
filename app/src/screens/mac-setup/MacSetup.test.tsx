@@ -81,14 +81,17 @@ describe("the first start on a Mac", () => {
   });
 
   it("adds the first project, or says that it couldn't", async () => {
-    let refuse = true;
+    let refuse: string | undefined = "not_checkout";
     await show({ step: "missing", tools: NOTHING }, (fake) => {
-      fake.route("POST /workspaces", () => (refuse ? { ok: false, status: 400, error: { code: "protected_folder", message: "no" } } : ok({ workspace: {}, note: null })) as never);
+      fake.route("POST /workspaces", () => (refuse !== undefined ? { ok: false, status: 400, body: { error: refuse, message: "no" } } : ok({ workspace: {}, note: null })) as never);
       return { chooseFolder: async () => "/somewhere/garden" };
     });
     await press("Choose folder");
+    expect(screen.getByText(/doesn't use Git/)).toBeTruthy();
+    refuse = "protected_folder";
+    await press("Choose folder");
     expect(screen.getByText(/couldn't be added/)).toBeTruthy();
-    refuse = false;
+    refuse = undefined;
     await press("Choose folder");
     expect(screen.getByText("garden")).toBeTruthy();
   });

@@ -5,7 +5,7 @@
 //   STUDIO_DMG_APP   the app that was dragged out of the DMG
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
@@ -101,11 +101,13 @@ test("from the owner's yes to the running kernel, a newer one, one that doesn't 
   expect(pid()).toBe(before);
 
   // The next DMG. What was saved before is still there after it.
-  mkdirSync(join(homedir(), "garden"), { recursive: true });
+  // A project is a folder that Git keeps: the kernel takes no other.
+  run("git", "init", "-q", join(homedir(), "garden"));
   const request = (method: string, path: string, body?: object) =>
     page.evaluate((asked) => (window as unknown as { api: { request(r: object): Promise<{ ok: boolean; body: unknown }> } }).api.request(asked), { method, path, ...(body === undefined ? {} : { body }) });
   const saved = async (): Promise<string> => JSON.stringify((await request("GET", "/workspaces")).body);
-  expect((await request("POST", "/workspaces", { path: join(homedir(), "garden") })).ok).toBe(true);
+  // All of the answer, so that a refusal says why.
+  expect(await request("POST", "/workspaces", { path: join(homedir(), "garden") })).toMatchObject({ ok: true });
   const newer = another(resources, "0.0.9000+newer");
   page = await open(newer);
   const band = page.getByTestId("kernel-update-band");
@@ -129,10 +131,13 @@ test("from the owner's yes to the running kernel, a newer one, one that doesn't 
   // Installed from the code, with a Node of the Mac: Studio leaves it, and changes it only after a second yes.
   const code = mkdtempSync(join(work, "code-"));
   run("/usr/bin/tar", "-xzf", archive, "-C", code);
+  // The database part is made for this Node, and another one of the Mac may not load it.
+  const node = join(work, "node");
+  renameSync(join(code, "runtime", "node"), node);
   rmSync(join(code, "runtime"), { recursive: true });
   const about = JSON.parse(readFileSync(join(code, "package.json"), "utf8")) as object;
   writeFileSync(join(code, "package.json"), JSON.stringify({ ...about, version: "0.0.0" }));
-  say(run(process.execPath, join(code, "dist", "cli", "index.js"), "service", "install").trim());
+  say(run(node, join(code, "dist", "cli", "index.js"), "service", "install").trim());
   const own = program().join("\n");
   page = await open(resources);
   await expect(page.getByTestId("kernel-update-band")).toContainText("put in from the code", { timeout: 60_000 });
