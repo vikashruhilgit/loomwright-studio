@@ -621,6 +621,7 @@ button.frame-tile-art:hover {
 /* The idea box (D341). */
 .frame-ask {
   display: flex;
+  border: 1px solid var(--border);
   align-items: flex-end;
   gap: var(--space-2);
   margin-bottom: var(--space-2);
@@ -634,7 +635,7 @@ button.frame-tile-art:hover {
     var(--shadow-2),
     0 0 0 2px var(--focus);
 }
-.frame-ask textarea {
+.frame-ask-input {
   flex: 1;
   min-width: 0;
   max-height: 88px;
@@ -647,7 +648,7 @@ button.frame-tile-art:hover {
   font: 15px/22px var(--font-sans);
   field-sizing: content;
 }
-.frame-ask textarea::placeholder {
+.frame-ask-input::placeholder {
   color: var(--ink-secondary);
 }
 
@@ -767,6 +768,9 @@ button.frame-tile-art:hover {
 .frame-room .frame-hint {
   margin: var(--space-2) auto 0;
 }
+.frame-room .frame-say {
+  margin: 0 auto;
+}
 .frame-room .frame-told {
   margin: var(--space-3) auto 0;
   padding: var(--space-2) var(--space-4);
@@ -838,7 +842,7 @@ button.frame-tile-art:hover {
   display: grid;
   place-items: center;
 }
-.frame-title input {
+.frame-title-input {
   width: 88%;
   border: 0;
   outline: 0;
@@ -849,10 +853,13 @@ button.frame-tile-art:hover {
   font: 700 clamp(15px, calc(150cqw / max(var(--frame-letters), 9)), 64px) / 1.15 var(--font-sans);
   letter-spacing: -0.03em;
 }
-.frame-pane:focus-within {
+.frame-pane:has(.frame-title-input) {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, white 60%, transparent);
+}
+.frame-pane:has(.frame-title-input:focus) {
   box-shadow: inset 0 0 0 2px white;
 }
-.frame-title input::placeholder {
+.frame-title-input::placeholder {
   color: color-mix(in srgb, white 55%, transparent);
 }
 /* One row: what hangs there, and the press. */

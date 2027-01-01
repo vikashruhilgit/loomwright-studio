@@ -36,6 +36,9 @@ function fields(payload: unknown): Readonly<Record<string, unknown>> {
   return typeof payload === "object" && payload !== null && !Array.isArray(payload) ? (payload as Readonly<Record<string, unknown>>) : {};
 }
 
+/** `4 pictures`, and no number where the kernel gave none. */
+const picturesIn = (n: unknown): string => (n === 1 ? "1 picture" : typeof n === "number" ? `${n} pictures` : "pictures");
+
 function clip(text: string, max: number = MAX_TEXT): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
@@ -660,8 +663,8 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
   frame_not_approved: (p) => `Frame didn't approve version${withText(reader(p)("version"), " ")} of${withText(reader(p)("name"), " ")}.`,
   frame_finished: (p) => (fields(p).ok === true ? `Frame made the finished file of${withText(reader(p)("name"), " ")}.` : `Frame couldn't make the finished file of${withText(reader(p)("name"), " ")}.`),
   frame_idea_pressed: () => "You gave Frame's page an idea for a picture.",
-  frame_make_pressed: (p) => `You pressed Make for ${Number(fields(p).count)} ${fields(p).count === 1 ? "picture" : "pictures"}${withText(reader(p)("maker"), " with ")}.`,
-  frame_make_ended: (p) => `Frame made ${Number(fields(p).made)} of ${Number(fields(p).asked)} ${fields(p).asked === 1 ? "picture" : "pictures"}${withText(reader(p)("name"), " of ")}.${reader(p)("status") !== "done" && fields(p).may_count === true ? " What was sent may have counted against your plan." : ""}`,
+  frame_make_pressed: (p) => `You pressed Make for ${picturesIn(fields(p).count)}${withText(reader(p)("maker"), " with ")}.`,
+  frame_make_ended: (p) => `Frame made ${typeof fields(p).made === "number" ? `${fields(p).made} of ` : ""}${picturesIn(fields(p).asked)}${withText(reader(p)("name"), " of ")}.${reader(p)("status") !== "done" && fields(p).may_count === true ? " What was sent may have counted against your plan." : ""}`,
   frame_look_pressed: (p) => `You had a fresh viewer look at${withText(reader(p)("name"), " ")} in Frame.`,
   frame_folder_created: (p) => `You made the folder${withText(reader(p)("name"), " ")} in Frame's Library.`,
   frame_folder_renamed: (p) => `You renamed the folder${withText(reader(p)("before"), " ")} in Frame's Library${withText(reader(p)("name"), " to ")}.`,

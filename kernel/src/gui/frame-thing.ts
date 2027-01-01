@@ -197,14 +197,13 @@ export function createFrameThingRoutes(desk: FrameDesk, shelf: PictureShelf): re
     if (stopped()) return STOPPED;
     const faults = v.faults.length > 0;
     const about = { item: view.item, name: view.name, project: view.project?.name ?? null, version: v.id, sha: v.sha };
-    const event = (kind: "frame_approve_pressed" | "frame_not_approved", more: object): void => void appendEvent(req.store, kind, NO_REF, { ...about, ...more }, req.now().toISOString());
-    event("frame_approve_pressed", {});
+    appendEvent(req.store, "frame_approve_pressed", NO_REF, about, req.now().toISOString());
     const r = await desk.run(program, at.dir, ["approve", at.name, v.id, "--words", faults ? YES_WITH_FAULTS : YES, "--sha", v.sha, "--json", ...(faults ? ["--even-so"] : [])]);
     if (!r.ok) {
       const answer = answerOf(r.text);
       // Without a no of Frame's own, nobody knows: it may have been written down before the answer was lost.
       if (typeof answer === "string") return refused(409, "approval_unknown", `Frame didn't answer (${r.reason}), so it may be approved or not`);
-      event("frame_not_approved", {});
+      appendEvent(req.store, "frame_not_approved", NO_REF, about, req.now().toISOString());
       return refused(409, "not_approved", `Frame didn't approve it: ${text(answer.error, 300) || r.reason}`);
     }
     appendEvent(req.store, "frame_approved", NO_REF, { ...about, faults: v.faults }, req.now().toISOString());

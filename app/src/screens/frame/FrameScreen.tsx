@@ -149,6 +149,7 @@ function Idea({ api, example, idea, setIdea, open }: { readonly api: StudioBridg
         }}
       >
         <textarea
+          className="frame-ask-input"
           aria-label="Your idea"
           rows={1}
           maxLength={LONGEST_IDEA}
@@ -165,7 +166,7 @@ function Idea({ api, example, idea, setIdea, open }: { readonly api: StudioBridg
           Make it
         </Button>
       </form>
-      <p className="frame-quiet">Claude reads your idea first, which uses tokens. You see and can change what it made of it before any picture is asked for.</p>
+      <p className="frame-quiet">Claude reads your idea first, which uses tokens. You can change what it made of it before any picture is asked for.</p>
       <FailureText failure={problem} testId="frame-idea-problem" />
       {open === null ? null : (
         <p>

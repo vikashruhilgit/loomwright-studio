@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { FrameMaker, FrameMakersResponse, FrameMaking, FramePlan, FrameThing, StudioBridge } from "../../api/contract";
 import { FailureText } from "../../components/Failure/Failure";
+import { countText } from "../../components/format";
 import type { Failure } from "../../components/Failure/failure-model";
 import { navigate } from "../chat/model";
 import { send, usePolledRead } from "../loomwright/cockpit-api";
@@ -120,7 +121,7 @@ function Check({ api, making, plan, onPressed }: { readonly api: StudioBridge; r
   return (
     <>
       <Sentence plan={plan} off={false} words={words} onWords={setWords} />
-      <p className="frame-hint">Click any part to change it. The paler parts were filled in for you. Every picture is checked against all of it.{making.tokens === null ? "" : ` Reading your idea used ${making.tokens.toLocaleString("en-GB")} tokens.`}</p>
+      <p className="frame-hint">Click any part to change it. The paler parts were filled in for you. Every picture is checked against all of it.{making.tokens === null ? "" : ` Reading your idea used ${countText(making.tokens)} tokens.`}</p>
       {making.message === null ? null : (
         <p className="frame-told" role="status" data-testid="frame-told">
           Nothing was made: {making.message}. Nothing was sent, so you can press it again.

@@ -57,7 +57,7 @@ export function NameProject({ api, kind }: { readonly api: StudioBridge; readonl
         <Wall shape="16:9" number={1}>
           {() => (
             <div className="frame-title">
-              <input aria-label={`Name of the ${kind}`} aria-invalid={wrong !== null} style={{ "--frame-letters": (name === "" ? example : name).length } as CSSProperties} value={name} maxLength={60} placeholder={example} autoComplete="off" onChange={(event) => setName(event.target.value)} />
+              <input className="frame-title-input" aria-label={`Name of the ${kind}`} aria-invalid={wrong !== null} style={{ "--frame-letters": (name === "" ? example : name).length } as CSSProperties} value={name} maxLength={60} placeholder={example} autoComplete="off" onChange={(event) => setName(event.target.value)} />
             </div>
           )}
         </Wall>
