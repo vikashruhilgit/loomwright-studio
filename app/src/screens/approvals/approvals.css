@@ -378,13 +378,16 @@
 .approvals-merge {
   border: 1px solid var(--edge);
   border-radius: var(--radius-md);
-  background: var(--waits);
+  background: var(--surface);
   overflow: hidden;
   box-shadow: var(--shadow-1);
 }
+/* An answered card, and the offer of a standing answer, wait on nobody. */
+.approvals-detail[data-waits] .approvals-merge:not([data-testid="standing-panel"]) {
+  background: var(--waits);
+}
 /* Inside a card that has the bar already. */
 .eventcard-approval .approvals-merge {
-  border-left: 1px solid var(--edge);
   background: var(--inset);
   box-shadow: none;
 }

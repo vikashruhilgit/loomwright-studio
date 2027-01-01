@@ -326,6 +326,16 @@ describe("the inbox", () => {
     expect(rowIds()).toEqual([1]);
   });
 
+  it("the amber bar is only for a card that waits: an answered one loses it (D343)", async () => {
+    const decided = approval(5, { status: "approved", decision: "once", decided_by: "owner", decided_at: "2026-10-22T08:20:00.000Z" });
+    await mount({ approvals: [approval(2)], decided: [decided] });
+    expect(screen.getByTestId("approval-detail").hasAttribute("data-waits")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Show decided" }));
+    fireEvent.click(await screen.findByRole("option", { name: /Card 5/ }));
+    await waitFor(() => expect(screen.getByTestId("approval-detail").getAttribute("data-approval-id")).toBe("5"));
+    expect(screen.getByTestId("approval-detail").hasAttribute("data-waits")).toBe(false);
+  });
+
   it("Hide decided with a decided row selected says it is no longer listed, not that it was waiting", async () => {
     const decided = approval(5, { status: "approved", decision: "once", decided_by: "owner", decided_at: "2026-10-22T08:20:00.000Z" });
     await mount({ approvals: [approval(2)], decided: [decided] });
