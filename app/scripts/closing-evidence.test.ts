@@ -6,7 +6,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { STUCK_AFTER_MS, looks, watchClosing } from "../e2e/closing-evidence";
+import { STUCK_AFTER_MS, watchClosing } from "../e2e/closing-evidence";
 
 const ran = vi.hoisted(() => [] as string[][]);
 vi.mock("node:child_process", () => ({
@@ -15,6 +15,18 @@ vi.mock("node:child_process", () => ({
     done(program === "sudo" ? new Error("no such tool") : null, "said", "");
   },
 }));
+
+/** Written out, not asked of the code: these were tried on GitHub's machines, and a wrong one would show only at the next real hang. */
+const COMMANDS = {
+  darwin: (dir: string) => [
+    ["screencapture", "-x", join(dir, "screen.png")],
+    ["sudo", "-n", "sample", "41", "1", "-file", join(dir, "sample.txt")],
+  ],
+  linux: (dir: string) => [
+    ["import", "-window", "root", join(dir, "screen.png")],
+    ["sudo", "-n", "gdb", "-nx", "-batch", "-iex", "set debuginfod enabled off", "-ex", "set print frame-arguments none", "-ex", "thread apply all backtrace 60", "-p", "41"],
+  ],
+};
 
 const GITHUB = { GITHUB_ACTIONS: "true" };
 let results = "";
@@ -39,9 +51,11 @@ describe("a test app that is asked to close", () => {
     expect(ran).toEqual([]);
     vi.advanceTimersByTime(1);
     const dir = join(results, "stuck-closing-41");
-    expect(ran).toEqual(looks(41, dir, platform).map((look) => look.command));
+    const [screen, stack] = COMMANDS[platform](dir);
+    expect(ran).toEqual([screen, stack]);
     expect(readdirSync(dir).sort()).toEqual(["screen.log", "stack.log"]);
-    expect(readFileSync(join(dir, "stack.log"), "utf8")).toContain("failed: no such tool");
+    expect(readFileSync(join(dir, "screen.log"), "utf8")).toBe(`${screen?.join(" ")}\nsaid`);
+    expect(readFileSync(join(dir, "stack.log"), "utf8")).toBe(`${stack?.join(" ")}\nfailed: no such tool\nsaid`);
     vi.advanceTimersByTime(10 * STUCK_AFTER_MS);
     expect(ran).toHaveLength(2);
   });

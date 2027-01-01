@@ -19,7 +19,7 @@ interface Look {
  * What looks at process `pid` and puts what it finds in `dir`. No copy of the app's memory is made, though where gdb can't
  * follow the JavaScript it shows a few dozen bare numbers from the stack. The tests' logins and keys are made up.
  */
-export function looks(pid: number, dir: string, platform: NodeJS.Platform): readonly Look[] {
+function looks(pid: number, dir: string, platform: NodeJS.Platform): readonly Look[] {
   const id = String(pid);
   const picture = join(dir, "screen.png");
   if (platform === "darwin") {
