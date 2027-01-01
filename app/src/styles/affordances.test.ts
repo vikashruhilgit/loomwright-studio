@@ -55,7 +55,7 @@ describe("text-entry controls are visibly controls", () => {
     // The disabled rule comes after hover, so at equal specificity a disabled field never darkens on hover.
     expect(css.indexOf(".field:has(> .field-control:disabled)")).toBeGreaterThan(css.indexOf(".field:hover:not(:focus-within)"));
     const composer = /\n\.composer \{([^}]*)\}/.exec(css)?.[1] ?? "";
-    // The message box is the one place to type that floats: it is over the page, at the same spot, with its words in it.
+    // The message box floats (Frame's idea box does too): it is over the page, at the same spot, with its words in it.
     expect(composer).toMatch(/background:\s*var\(--surface-raised\)/);
     expect(composer).toMatch(/box-shadow:\s*var\(--shadow-2\)/);
     const memory = readFileSync(join(SRC, "screens/memory/memory.css"), "utf8");
