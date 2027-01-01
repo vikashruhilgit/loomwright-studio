@@ -327,7 +327,6 @@
   background: var(--surface-sunken);
 }
 .lw-req-band[data-problem="true"] {
-  
   background: var(--attention-soft);
 }
 .lw-req-band > p {

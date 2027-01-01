@@ -1805,7 +1805,6 @@ a.loomwright-item-main:focus-visible {
   background: var(--inset);
 }
 .loomwright-choice:has(input:checked) {
-  
   background: var(--accent-soft);
 }
 .loomwright-choice:has(input:disabled) {

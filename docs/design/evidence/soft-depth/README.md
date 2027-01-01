@@ -13,7 +13,9 @@ Studio's own pages with made-up data, drawn in a headless browser. Pages are add
 | `automations` | Automations |
 | `loomwright` | Loomwright's Lanes: the bar on the lane that waits |
 | `team-side` | Team's side panel |
-| `health`, `settings`, `integrations`, `memory`, `budget`, `playbook`, `schedules`, `browser` | The other pages |
+| `sessions`, `health`, `settings`, `integrations`, `memory`, `budget`, `playbook`, `schedules`, `browser` | The other pages |
+| `project-copies` | Settings, Workspaces on a Windows PC: the copies of projects |
+| `windows-setup` | The first start on a Windows PC |
 | `more-contrast` | The computer asks for more contrast: real edges come back |
 | `contrast-theme` | A Windows contrast theme |
 
