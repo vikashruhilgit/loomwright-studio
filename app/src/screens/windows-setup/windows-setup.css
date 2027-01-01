@@ -205,6 +205,8 @@
   padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-md);
   background: var(--danger-soft);
+  outline: 1px solid var(--edge);
+  outline-offset: -1px;
 }
 .wset-fail > p {
   flex: 1;
@@ -217,6 +219,8 @@
   padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-md);
   background: var(--attention-soft);
+  outline: 1px solid var(--edge);
+  outline-offset: -1px;
 }
 
 .wset-acts {

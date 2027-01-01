@@ -498,6 +498,8 @@ input[type="range"],
   margin: var(--space-3) var(--space-5) 0;
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-sm);
+  outline: 1px solid var(--edge);
+  outline-offset: -1px;
 }
 .band-danger {
   background: var(--danger-soft);

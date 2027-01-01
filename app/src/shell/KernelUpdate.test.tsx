@@ -136,6 +136,8 @@ describe("a Mac whose kernel came from the code", () => {
     expect(band()).toBeNull();
     cleanup();
     await show({ state: "own", kept: true }, true);
+    // Studio's own button, not the browser's grey one.
+    expect(screen.getByRole("button", { name: "Change it…" }).dataset.variant).toBe("secondary");
     await press("Change it…");
     await press("Change it");
     expect(pressed).toEqual(["keep", "start"]);

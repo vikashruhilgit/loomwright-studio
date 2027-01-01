@@ -127,14 +127,19 @@ export function KernelUpdateBand({ api, otherwise }: { readonly api: StudioBridg
 /** The change of a kernel from the code is asked twice: it is the owner's own doing that it replaces. */
 function OwnButtons({ view, asks, setAsks, className }: { readonly view: KernelUpdateView; readonly asks: boolean; readonly setAsks: (asks: boolean) => void; readonly className?: string }) {
   const kept = view.now.state === "own" && view.now.kept;
-  const button = (label: string, press: () => void) => (
-    <button type="button" className={className ?? "btn btn-ghost btn-row"} onClick={press}>
-      {label}
-    </button>
-  );
+  const button = (label: string, press: () => void, quiet = false) =>
+    className === undefined ? (
+      <Button size="row" variant={quiet ? "ghost" : "secondary"} onClick={press}>
+        {label}
+      </Button>
+    ) : (
+      <button type="button" className={className} onClick={press}>
+        {label}
+      </button>
+    );
   const close = (): void => setAsks(false);
-  if (asks) return <>{button("Change it", () => (close(), view.start()))}{button("Cancel", close)}</>;
-  return <>{button("Change it…", () => setAsks(true))}{kept ? null : button("Leave it", view.keep)}</>;
+  if (asks) return <>{button("Change it", () => (close(), view.start()))}{button("Cancel", close, true)}</>;
+  return <>{button("Change it…", () => setAsks(true))}{kept ? null : button("Leave it", view.keep, true)}</>;
 }
 
 /** The row in Settings: there also after "Later" and "Leave it". */

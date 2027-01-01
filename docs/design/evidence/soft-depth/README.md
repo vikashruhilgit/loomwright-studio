@@ -23,6 +23,8 @@ Studio's own pages with made-up data, drawn in a headless browser.
 | `frame-small` | The Library in the smallest window |
 | `project-copies` | Settings, Workspaces on a Windows PC: the copies of projects |
 | `windows-setup` | The first start on a Windows PC |
+| `mac-setup-ready`, `mac-setup-failed`, `mac-setup-missing` | The first start on a Mac: before the yes, a start that failed, and what is still missing |
+| `install-band`, `install-settings` | A background part put in from the code: the band, and its row in Settings |
 | `more-contrast` | The computer asks for more contrast: real edges come back |
 | `contrast-theme` | A Windows contrast theme |
 
