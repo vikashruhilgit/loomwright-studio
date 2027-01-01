@@ -38,7 +38,7 @@ function installed(version = "0.4.0", program = true): void {
 
 const DONE: StepRun = { exit: 0, signal: null, timed_out: false, spawn_error: null, output: "done" };
 let ran: { file: string; args: readonly string[]; env: NodeJS.ProcessEnv }[] = [];
-function call(method: string, path: string, opts: { client?: "app" | "session"; body?: unknown; engaged?: boolean; claude?: boolean; runner?: (args: readonly string[]) => Promise<StepRun> } = {}): Promise<ContributedRouteResponse> {
+function call(method: string, path: string, opts: { client?: "app" | "session"; body?: unknown; engaged?: boolean | (() => boolean); claude?: boolean; runner?: (args: readonly string[]) => Promise<StepRun> } = {}): Promise<ContributedRouteResponse> {
   const routes = createFrameRoutes({
     home,
     env: { PATH: "/opt/tools", ANTHROPIC_API_KEY: "secret", GH_TOKEN: "secret", STUDIO_API_TOKEN: "secret" },
@@ -50,7 +50,7 @@ function call(method: string, path: string, opts: { client?: "app" | "session"; 
   });
   const route = routes.find((r) => r.method === method && r.path === path);
   if (route === undefined) throw new Error(`no route ${path}`);
-  const req: ContributedRouteRequest = { params: {}, query: {}, body: opts.body, store: env.store, now: env.now, caller: { client: opts.client ?? "app" }, killSwitch: { state: () => ({ engaged: opts.engaged === true }) as never } };
+  const req: ContributedRouteRequest = { params: {}, query: {}, body: opts.body, store: env.store, now: env.now, caller: { client: opts.client ?? "app" }, killSwitch: { state: () => ({ engaged: typeof opts.engaged === "function" ? opts.engaged() : opts.engaged === true }) as never } };
   return route.handler(req);
 }
 const view = async (): Promise<FrameView> => (await call("GET", "/frame")).body as FrameView;
@@ -146,5 +146,13 @@ describe("POST /frame/install", () => {
     expect(startPluginUpdate({ store: env.store, now: env.now, killSwitchEngaged: () => false, workspaces: () => [] } as never)).toMatchObject({ ok: false, error: "update_running" });
     finish({ ...DONE, exit: 1 });
     expect((await ended()).run?.state).toBe("failed");
+  });
+
+  it("doesn't go on to install when everything is stopped during the first command", async () => {
+    let engaged = false;
+    const stops = (): Promise<StepRun> => ((engaged = true), Promise.resolve(DONE));
+    expect((await call("POST", "/frame/install", { engaged: () => engaged, runner: stops })).status).toBe(202);
+    expect((await ended()).run).toMatchObject({ state: "failed", message: "everything was stopped before it was done", steps: [{ command: FRAME_COMMANDS[0] }] });
+    expect(ran).toHaveLength(1);
   });
 });
