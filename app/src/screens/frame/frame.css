@@ -753,6 +753,11 @@ button.frame-tile-art:hover {
   font: 500 15px/1.5 var(--font-sans);
   letter-spacing: 0;
 }
+/* Smaller words have smaller gaps, so the white of a part being typed in has to stay clear of its neighbours. */
+.frame-say small [role="textbox"] {
+  margin: 0 0 0 -1px;
+  padding: 1px 3px;
+}
 .frame-say::first-letter {
   text-transform: uppercase;
 }
