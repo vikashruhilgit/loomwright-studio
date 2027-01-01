@@ -191,7 +191,7 @@ const LOST = "Studio was stopped while this was under way, so nothing more came 
 export function recoverFrameMakes(store: Store, now: Date): void {
   for (const id of store.prepare<[], number>("SELECT id FROM frame_makes WHERE status = 'planning'").pluck().all()) change(store, id, ["planning"], { status: "lost", message: LOST }, now);
   for (const id of store.prepare<[], number>("SELECT id FROM frame_makes WHERE status = 'making'").pluck().all()) ended(store, id, ["making"], { status: "lost", message: LOST }, now);
-  for (const id of store.prepare<[], number>("SELECT id FROM frame_makes WHERE status = 'looking'").pluck().all()) change(store, id, ["looking"], { status: "done", look_message: "Studio was stopped while it was looking" }, now);
+  for (const id of store.prepare<[], number>("SELECT id FROM frame_makes WHERE status = 'looking'").pluck().all()) ended(store, id, ["looking"], { status: "done", look_message: "Studio was stopped while it was looking" }, now);
   const left = store.prepare<[], number>("SELECT s.id FROM sessions s JOIN frame_makes m ON s.id IN (m.plan_session, m.look_session) WHERE s.status = 'interrupted'").pluck().all();
   const at = now.toISOString();
   for (const session of left) {
@@ -470,6 +470,7 @@ export function createFrameMakeRoutes(desk: FrameDesk): readonly ContributedRout
     const shownTo: string[] = [];
     let missed: string | null = null;
     let questions = brief.text;
+    if (waiting.some((v) => !/^v[1-9]\d{0,5}$/.test(v.id))) return unseen("Frame lists a version this Studio can't read");
     for (const v of waiting) {
       const got = await forViewer(desk, { dir: SHARED_DIR, folder, file: v.file, mark: v.sha, sha: v.sha });
       const line = new RegExp(`^${v.id}: /.*$`, "m");

@@ -64,6 +64,8 @@ let admission: Error | null;
 let files: Record<number, Buffer>;
 /** What `brief --json` gives for the versions, as Frame 0.7.0 does. Null: an older Frame, with words only. */
 let copies: (() => object[]) | null;
+/** What Frame calls a version, by its number. */
+let called: (n: number) => string;
 
 const work = (...more: readonly string[]): string => join(home, "Frame", SHARED_DIR, "frame-work", ...more);
 const fine = (body: object = {}) => ({ ok: true, text: JSON.stringify({ format: 1, ok: true, sent: true, private: [], versions: [`v${++made}`], ...body }), reason: "" });
@@ -75,6 +77,7 @@ beforeEach(() => {
   env = loopEnv("2027-01-01T10:00:00.000Z");
   home = mkdtempSync(join(tmpdir(), "frame-make-"));
   [asked, sends, refuses, started, made, judged, admission, files, copies] = [[], [], {}, [], 0, undefined, null, {}, null];
+  called = (n) => `v${n}`;
   const installPath = join(home, "plugin");
   mkdirSync(join(installPath, "bin"), { recursive: true });
   writeFileSync(join(installPath, "bin", "frame"), "", { mode: 0o755 });
@@ -99,7 +102,7 @@ beforeEach(() => {
           for (let n = 1; n <= made; n++) writeFileSync(work(name, "versions", `v${n}.png`), files[n] ?? PNG);
           return answer;
         }
-        if (command === "show") return { ok: true, text: JSON.stringify({ format: 1, ok: true, versions: Array.from({ length: made }, (_, i) => ({ id: `v${i + 1}`, file: `frame-work/${name}/versions/v${i + 1}.png`, sha: shaOf(files[i + 1] ?? PNG), waiting_for_viewer: true })) }), reason: "" };
+        if (command === "show") return { ok: true, text: JSON.stringify({ format: 1, ok: true, versions: Array.from({ length: made }, (_, i) => ({ id: called(i + 1), file: `frame-work/${name}/versions/v${i + 1}.png`, sha: shaOf(files[i + 1] ?? PNG), waiting_for_viewer: true })) }), reason: "" };
         if (command === "brief" && copies !== null) return { ok: true, text: JSON.stringify({ format: 1, ok: true, name, step: "still", text: "v1: picture 1 of 2\nm1: One red mug", versions: copies() }), reason: "" };
         if (command === "brief") return { ok: true, text: `You are checking pictures.\n${Array.from({ length: made }, (_, i) => `v${i + 1}: ${work(name, "versions", `v${i + 1}.png`)}\n    Part of v${i + 1} was replaced.\n`).join("")}m1: One red mug\n{"v1": {"m1": ["yes, no or unsure", "what you saw"]}}`, reason: "" };
         if (command === "judge") judged = JSON.parse(readFileSync(args[2] as string, "utf8"));
@@ -297,6 +300,14 @@ describe("the press that makes", () => {
     expect(started).toHaveLength(2);
   });
 
+  it("shows the viewer nothing when Frame names a version in a way Studio can't read", async () => {
+    called = (n) => (n === 2 ? "v(2" : `v${n}`);
+    const id = await planned();
+    await press(id);
+    expect(await until(id, "done")).toMatchObject({ made: 2, message: null, look_message: "Frame lists a version this Studio can't read" });
+    expect(started).toHaveLength(1);
+  });
+
   it("gives the viewer Frame's own words and copies where Frame makes them, and checks the real files", async () => {
     const id = await planned();
     const name = "one-red-mug-on-a-wooden-table-no-writing";
@@ -474,6 +485,15 @@ describe("a kernel that stopped", () => {
     expect(await view(id)).toMatchObject({ status: "lost", may_count: true, can_make: false, made: 0, message: "Studio was stopped while this was under way, so nothing more came of it" });
     expect(openMaking(env.store)).toBeNull();
     expect(events(env.store, "frame_make_ended").map((e) => e.payload)).toMatchObject([{ item: id, status: "lost", asked: 2, may_count: true }]);
+  });
+
+  it("leaves a record of its end when it stopped while the pictures were looked at", async () => {
+    const id = await planned();
+    await press(id);
+    await until(id, "looking");
+    recoverFrameMakes(env.store, env.now());
+    expect(await view(id)).toMatchObject({ status: "done", made: 2, look_message: "Studio was stopped while it was looking" });
+    expect(events(env.store, "frame_make_ended").map((e) => e.payload)).toMatchObject([{ item: id, status: "done", asked: 2, made: 2 }]);
   });
 
   it("can press again when it stopped before anything was asked", async () => {
