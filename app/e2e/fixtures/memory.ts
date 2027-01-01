@@ -82,9 +82,13 @@ export type MemoryState = "populated" | "empty";
 export interface MemoryFixtureOptions {
   /** `empty`: no memory file at all (the default kernel answer). Default `populated`. */
   readonly state?: MemoryState;
+  /** The instant every time the fixture makes is taken from (ms). Default: the real clock. Pin the window's clock to the same one. */
+  readonly now?: number;
 }
 
 export interface MemoryFixture {
+  /** `options.now`: the pinned instant, or `undefined` when the fixture follows the real clock. */
+  readonly now: number | undefined;
   /** Pass to `startFixtureKernel`. */
   readonly options: FixtureKernelOptions;
   /** Every `PUT /memory/file` body the kernel received, in order. */
@@ -117,7 +121,9 @@ export interface MemoryFixture {
 }
 
 export function memoryFixture(options: MemoryFixtureOptions = {}): MemoryFixture {
-  const made = Date.now();
+  const pinned = options.now;
+  const clock = (): number => pinned ?? Date.now();
+  const made = clock();
   const files = new Map<string, { text: string; modified: number }>();
   // A file meant to be from today (under a day old) is never dated before local midnight: tests read it as
   // `today HH:MM`, and `made - 70 minutes` taken in the first 70 minutes of a day lands on yesterday (CI runs
@@ -138,7 +144,7 @@ export function memoryFixture(options: MemoryFixtureOptions = {}): MemoryFixture
   let refusal: { readonly status: number; readonly code: string } | undefined;
   let holdingWrites = false;
 
-  const event = (kind: string, payload: unknown): EventFrame => ({ type: "event", id: nextEvent++, at: new Date().toISOString(), kind, session_id: null, task_id: null, payload });
+  const event = (kind: string, payload: unknown): EventFrame => ({ type: "event", id: nextEvent++, at: new Date(clock()).toISOString(), kind, session_id: null, task_id: null, payload });
   const entry = (path: string): MemoryFileEntry => {
     const file = files.get(path) as { text: string; modified: number };
     return { path, size: Buffer.byteLength(file.text), modified: new Date(file.modified).toISOString() };
@@ -183,7 +189,7 @@ export function memoryFixture(options: MemoryFixtureOptions = {}): MemoryFixture
     if (current === undefined) return { status: 404, body: { error: "not_found" } };
     const currentHash = hashOf(current.text);
     if (currentHash !== body.base_hash) return { status: 409, body: { error: "changed_since_read", current_content: current.text, current_hash: currentHash } };
-    const modified = Date.now();
+    const modified = clock();
     files.set(body.path, { text: body.content, modified });
     const hash = hashOf(body.content);
     const size = Buffer.byteLength(body.content);
@@ -204,6 +210,7 @@ export function memoryFixture(options: MemoryFixtureOptions = {}): MemoryFixture
   };
 
   return {
+    now: pinned,
     options: { routes },
     puts,
     fileReads,
@@ -225,14 +232,14 @@ export function memoryFixture(options: MemoryFixtureOptions = {}): MemoryFixture
       failing = value;
     },
     agentWrites(path, text) {
-      files.set(path, { text, modified: Date.now() });
+      files.set(path, { text, modified: clock() });
     },
     addFile(path, text) {
-      files.set(path, { text, modified: Date.now() });
+      files.set(path, { text, modified: clock() });
       kernel?.appendEvent(event("memory_updated", { path, by: "owner", size: Buffer.byteLength(text), content_hash: hashOf(text) }));
     },
     touch(path, text) {
-      files.set(path, { text, modified: Date.now() });
+      files.set(path, { text, modified: clock() });
       kernel?.appendEvent(event("memory_updated", { path, by: "owner", size: Buffer.byteLength(text), content_hash: hashOf(text) }));
     },
     sessionEnds() {

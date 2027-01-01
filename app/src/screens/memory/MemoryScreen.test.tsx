@@ -7,7 +7,7 @@
 // `kernel/test/gui-memory.test.ts`; the built app by `e2e/memory.spec.ts`.
 import { createHash } from "node:crypto";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApiRequest, ApiResult, MemoryDeleteBody, MemoryFileEntry, MemoryTreeResponse, MemoryWriteBody, StatusBody } from "../../api/contract";
 import { createCommandRegistry } from "../../commands/registry";
 import type { CommandRegistry } from "../../commands/registry";
@@ -21,8 +21,18 @@ import { MEMORY_TEST_IDS as IDS } from "./model";
 import { MemoryScreen } from "./MemoryScreen";
 import { screen as memoryScreenDefinition } from "./index";
 
+// The screen adds the year to a date that isn't this year's, so every test runs with `Date` pinned to one instant near
+// the fixtures. Only `Date` is faked: the real timers that `waitFor` and `findBy*` use keep running.
+const NOW = new Date(2026, 9, 30, 12, 0);
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
+});
+
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   resetHeldMemory();
   window.location.hash = "";
   vi.restoreAllMocks();

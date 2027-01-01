@@ -47,6 +47,13 @@ const BAND_IDS = ["kernel-unreachable-band", "kernel-reconnecting-band"] as cons
 /** What no window may show while the kernel does not answer: a request line, "no answer" or a connection code. */
 const REQUEST_TEXT = ["GET /memory", "GET /memory/file", "no answer", "not_installed", "daemon_not_running", "connection_failed"] as const;
 
+/**
+ * The instant every test's fixture and window clock are pinned to. The fixture's files go back five days and the screen
+ * adds the year to a date from another year, so on the real clock their names changed shape in the first days of January.
+ */
+const NOW = new Date(2026, 10, 27, 12, 0).getTime();
+const makeFixture = (options: MemoryFixtureOptions = {}): MemoryFixture => memoryFixture({ now: NOW, ...options });
+
 /** When this run began, for the guard that the tracked evidence dir is untouched without `MEMORY_EVIDENCE`. */
 const RUN_START = Date.now();
 
@@ -111,6 +118,8 @@ async function open(fx: MemoryFixture, home = false): Promise<Page> {
   const page = await app.firstWindow();
   page.on("pageerror", (error) => pageErrors.push(error.message));
   await expect(page.getByTestId("sidebar")).toBeVisible();
+  // The window's "now" is the fixture's.
+  if (fx.now !== undefined) await page.clock.setFixedTime(fx.now);
   await page.evaluate(() => {
     window.location.hash = "#/memory";
   });
@@ -120,7 +129,7 @@ async function open(fx: MemoryFixture, home = false): Promise<Page> {
 
 /** `open` for a fixture made from `options`, once the tree is up. */
 async function openPopulated(options: MemoryFixtureOptions = {}, home = false): Promise<{ readonly fx: MemoryFixture; readonly page: Page }> {
-  const fx = memoryFixture(options);
+  const fx = makeFixture(options);
   const page = await open(fx, home);
   await expect(byId(page, IDS.tree)).toBeVisible();
   return { fx, page };
@@ -284,7 +293,7 @@ test("AC6: Edit then Cancel with nothing typed writes nothing, returns the same 
 });
 
 test("the empty state: 'Nothing remembered yet.' with the note and one action, Ask Wright, never an empty tree", async ({}, testInfo) => {
-  const fx = memoryFixture({ state: "empty" });
+  const fx = makeFixture({ state: "empty" });
   const page = await open(fx);
   const empty = byId(page, IDS.empty);
   await expect(empty).toBeVisible();
@@ -298,7 +307,7 @@ test("the empty state: 'Nothing remembered yet.' with the note and one action, A
 });
 
 test("the loading state: skeleton rows until the tree answers, then the tree", async ({}, testInfo) => {
-  const fx = memoryFixture();
+  const fx = makeFixture();
   fx.holdTree();
   const page = await open(fx);
   const loading = byId(page, IDS.loading);
@@ -312,7 +321,7 @@ test("the loading state: skeleton rows until the tree answers, then the tree", a
 });
 
 test("the error state: a route-failure card that names the request and its status, apart from the kernel band; Try again recovers", async ({}, testInfo) => {
-  const fx = memoryFixture();
+  const fx = makeFixture();
   fx.failTree(true);
   const page = await open(fx);
   const card = byId(page, IDS.error);
