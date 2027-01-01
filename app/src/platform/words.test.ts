@@ -82,10 +82,12 @@ describe("the last part of a path", () => {
 
 describe("every screen takes these words from the list", () => {
   const SRC = join(import.meta.dirname, "..");
+  /** The first start on a Mac (D344), which no other computer has. */
+  const MAC_ONLY = join(SRC, "screens", "mac-setup");
   const sources = (dir: string): string[] =>
     readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
       const path = join(dir, e.name);
-      if (e.isDirectory()) return path === import.meta.dirname ? [] : sources(path);
+      if (e.isDirectory()) return path === import.meta.dirname || path === MAC_ONLY ? [] : sources(path);
       return /\.tsx?$/.test(e.name) && !/\.(test|states)\.tsx?$|gallery\.tsx$|fixtures?\.tsx?$/.test(e.name) ? [path] : [];
     });
   const BY_HAND = /\b(?:Keychain|Finder|macOS|System Settings|Mac)\b/;

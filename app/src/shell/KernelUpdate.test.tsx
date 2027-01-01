@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { KernelUpdate, StudioBridge } from "../api/contract";
 import { fakeBridge } from "../store/fake-bridge";
-import { KernelUpdateBand, KernelUpdateRow, updateWords } from "./KernelUpdate";
+import { KernelUpdateBand, KernelUpdateRow, OWN_ASKS, updateWords } from "./KernelUpdate";
 
 let now: KernelUpdate;
 let pressed: string[];
@@ -13,7 +13,7 @@ const api = (): StudioBridge => {
     pressed.push(what);
     return now;
   };
-  return { ...fakeBridge().bridge, kernelUpdate: { get: async () => now, start: press("start"), stop: press("stop") } };
+  return { ...fakeBridge().bridge, kernelUpdate: { get: async () => now, start: press("start"), stop: press("stop"), keep: press("keep") } };
 };
 const settle = (ms = 0): Promise<void> => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
 const show = async (state: KernelUpdate, row = false): Promise<void> => {
@@ -110,4 +110,40 @@ it("Settings has the same words and buttons, also after Later, and no row on the
 it("a number that isn't known is not called nothing", () => {
   expect(updateWords({ state: "waiting", running: null })?.text).toContain("It waits for the running work to finish;");
   expect(updateWords({ state: "waiting", running: 3 })?.text).toContain("It waits for 3 sessions to finish;");
+});
+
+describe("a Mac whose kernel came from the code", () => {
+  const OWN: KernelUpdate = { state: "own", kept: false };
+
+  it("is changed only after a second yes, and Cancel goes back", async () => {
+    await show(OWN);
+    await press("Change it…");
+    expect(pressed).toEqual([]);
+    expect(band()?.textContent).toContain(OWN_ASKS);
+    await press("Cancel");
+    expect(band()?.textContent).toContain("Studio leaves it as it is.");
+    await press("Change it…");
+    await press("Change it");
+    expect(pressed).toEqual(["start"]);
+  });
+
+  it("is left alone for good, and Settings still has the way", async () => {
+    await show(OWN);
+    await press("Leave it");
+    expect(pressed).toEqual(["keep"]);
+    cleanup();
+    await show({ state: "own", kept: true });
+    expect(band()).toBeNull();
+    cleanup();
+    await show({ state: "own", kept: true }, true);
+    await press("Change it…");
+    await press("Change it");
+    expect(pressed).toEqual(["keep", "start"]);
+  });
+
+  it("says when there is no kernel at all, in place of the red band", async () => {
+    await show({ state: "offered", fits: true, failed: "no_kernel" });
+    expect(band()?.textContent).toContain("Your data is kept.");
+    expect(screen.queryByText("the red band")).toBeNull();
+  });
 });
