@@ -19,12 +19,14 @@ interface Play {
   kernel?: boolean;
   sessions?: (number | undefined)[];
   onUnpack?: () => void;
+  onSleep?: () => void;
 }
 
-function play(mac: Play): { readonly setup: MacSetup; readonly did: string[]; readonly told: MacSetupState[]; readonly steps: () => string[]; readonly saved: () => SavedMacSetup } {
+function play(mac: Play): { readonly setup: MacSetup; readonly did: string[]; readonly told: MacSetupState[]; readonly steps: () => string[]; readonly saved: () => SavedMacSetup; readonly asked: () => number } {
   const did: string[] = [];
   const told: MacSetupState[] = [];
   let clock = 0;
+  let asked = 0;
   let saved = mac.saved ?? {};
   const or = <T,>(value: T | Error): T => {
     if (value instanceof Error) throw value;
@@ -35,7 +37,10 @@ function play(mac: Play): { readonly setup: MacSetup; readonly did: string[]; re
     quit: () => did.push("quit"),
     log: () => undefined,
     now: () => clock,
-    sleep: async (ms) => void (clock += ms),
+    async sleep(ms) {
+      clock += ms;
+      mac.onSleep?.();
+    },
     mac: {
       version: NEW,
       place: () => mac.place ?? "applications",
@@ -54,13 +59,15 @@ function play(mac: Play): { readonly setup: MacSetup; readonly did: string[]; re
         return or(mac.install ?? { ok: true });
       },
       clean: async () => void did.push("clean"),
-      kernelRuns: async () => mac.kernel ?? false,
-      sessions: async () => (mac.sessions ?? [0]).shift(),
+      async sessions() {
+        asked += 1;
+        return mac.kernel === true ? (mac.sessions ?? [0]).shift() : "no_kernel";
+      },
       tools: async () => ({ git: false, gh: "missing", loomwright: false }),
       help: async (what) => void did.push(what),
     },
   });
-  return { setup, did, told, steps: () => told.map(({ step }) => step), saved: () => saved };
+  return { setup, did, told, steps: () => told.map(({ step }) => step), saved: () => saved, asked: () => asked };
 }
 
 describe("the first start", () => {
@@ -167,6 +174,20 @@ describe("a later DMG", () => {
     await setup.update.start();
     expect(did).toEqual(["clean", "unpack", "install", "clean"]);
     expect(setup.update.state()).toEqual({ state: "none" });
+  });
+
+  it("doesn't take a kernel that gives no answer for one in which nothing runs", async () => {
+    const mac: Play = { installed: OURS, kernel: true, sessions: [undefined, undefined, 1, undefined, 0] };
+    const { setup, did, asked } = await begun(mac);
+    await setup.update.start();
+    expect(asked()).toBe(5);
+    expect(did).toEqual(["clean", "unpack", "install", "clean"]);
+  });
+
+  it("can be stopped while the kernel gives no answer", async () => {
+    const { setup, did } = await begun({ installed: OURS, kernel: true, sessions: [], onSleep: () => setup.update.stop() });
+    await setup.update.start();
+    expect(did).toEqual(["clean", "unpack", "clean"]);
   });
 
   it("says so when the new one didn't start and the old one is back, and when neither runs", async () => {

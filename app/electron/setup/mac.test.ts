@@ -6,7 +6,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { agentOf, cameWith, kernelOf, placeOf, unpack } from "./mac";
+import { macKernelPlace } from "../kernel-place";
+import { agentOf, cameWith, kernelOf, placeOf, sessionsAt, unpack } from "./mac";
 
 let dir: string;
 beforeEach(() => (dir = mkdtempSync(join(tmpdir(), "studio-mac-"))));
@@ -33,6 +34,29 @@ describe("the kernel macOS starts", () => {
     expect(kernelOf(agentOf(plist("/opt/homebrew/bin/node", "/h/app/0.0.0/dist/daemon.js"))!)).toEqual({ ours: false, version: "0.0.0" });
     expect(kernelOf(agentOf(plist("/bin/other"))!)).toEqual({ ours: false, version: undefined });
     for (const json of ["", "null", "{}", plist(1)]) expect(agentOf(json)).toBeUndefined();
+  });
+});
+
+describe("what runs in the kernel", () => {
+  const ask = (o: { alive?: boolean; token?: () => Promise<string | undefined>; count?: number }): ReturnType<typeof sessionsAt> =>
+    sessionsAt(macKernelPlace({ dataDir: dir, readToken: o.token ?? (async () => "t"), isPidAlive: () => o.alive ?? true }), async () => o.count);
+  const told = (text = JSON.stringify({ port: 4100, pid: 7 })): void => writeFileSync(join(dir, "api.json"), text);
+
+  it("is no kernel only when there is surely none", async () => {
+    expect(await ask({})).toBe("no_kernel");
+    told();
+    expect(await ask({ alive: false })).toBe("no_kernel");
+  });
+
+  it("is what a living one says, and not known when it says nothing", async () => {
+    told();
+    expect(await ask({ count: 0 })).toBe(0);
+    expect(await ask({ count: 2 })).toBe(2);
+    expect(await ask({})).toBeUndefined();
+    expect(await ask({ count: 0, token: async () => undefined })).toBeUndefined();
+    expect(await ask({ count: 0, token: () => Promise.reject(new Error("no")) })).toBeUndefined();
+    told("{");
+    expect(await ask({ count: 0 })).toBeUndefined();
   });
 });
 

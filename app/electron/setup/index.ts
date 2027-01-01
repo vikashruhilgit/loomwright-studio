@@ -8,12 +8,13 @@ import type { MacSetupAction, MacSetupState } from "../../src/api/mac-setup";
 import { cameWith, macSteps } from "./mac";
 import { createMacSetup } from "./mac-setup";
 import { playedMac, playedMacFile } from "./mac-stand-in";
-import type { MacSetup } from "./mac-setup";
+import type { MacSetup, RunningSessions } from "./mac-setup";
 import { createSetup } from "./setup";
 import type { Setup } from "./setup";
 import { playedPc, playedPcFile } from "./stand-in";
 import { windowsPc } from "./windows";
 
+export { sessionsAt } from "./mac";
 export { playedPcFile } from "./stand-in";
 export type { MacSetup } from "./mac-setup";
 export type { Setup } from "./setup";
@@ -45,8 +46,7 @@ export const MAC_RESOURCES_ENV = "STUDIO_APP_MAC_RESOURCES";
 export async function setUpMac(deps: {
   readonly tell: (state: MacSetupState) => void;
   readonly log: (line: string) => void;
-  readonly kernelRuns: () => Promise<boolean>;
-  readonly sessions: () => Promise<number | undefined>;
+  readonly sessions: () => Promise<RunningSessions>;
 }): Promise<MacSetup | undefined> {
   const played = playedMacFile(process.env, app.isPackaged);
   const from = app.isPackaged ? process.resourcesPath : process.env[MAC_RESOURCES_ENV];
@@ -59,7 +59,6 @@ export async function setUpMac(deps: {
     inApplications: !app.isPackaged || app.isInApplicationsFolder(),
     macos: process.getSystemVersion(),
     openExternal: (url) => shell.openExternal(url),
-    kernelRuns: deps.kernelRuns,
     sessions: deps.sessions,
   });
   return createMacSetup({ mac, tell: deps.tell, log: deps.log, quit: () => app.quit(), sleep: (ms) => sleep(ms), now: Date.now });

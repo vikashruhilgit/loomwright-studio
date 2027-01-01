@@ -10,7 +10,8 @@ import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { MacTools } from "../../src/api/mac-setup";
 import { writeAtomically } from "../write-atomically";
-import type { Installed, InstalledKernel, MacSteps, SavedMacSetup, Unpacked } from "./mac-setup";
+import type { KernelPlace } from "../kernel-place";
+import type { Installed, InstalledKernel, MacSteps, RunningSessions, SavedMacSetup, Unpacked } from "./mac-setup";
 
 /** In the app's Resources, from `scripts/package-mac-dmg.mjs`. A Studio without them sets nothing up. */
 const FOLDER = "kernel";
@@ -29,6 +30,15 @@ const LOOMWRIGHT_PAGE = "https://github.com/vikashruhilgit/loomwright#readme";
 
 /** An app that Finder opens has almost no PATH. These are where the tools' own installers put them. */
 const toolDirs = (home: string): string[] => ["/opt/homebrew/bin", "/usr/local/bin", join(home, ".local", "bin")];
+
+/** What runs in the kernel at `place`. Only a place that says there is no kernel, or none alive, counts as none. */
+export async function sessionsAt(place: KernelPlace, count: (port: number, token: string) => Promise<number | undefined>): Promise<RunningSessions> {
+  const found = await place.where();
+  if (found.state === "not_installed" || (found.state === "unreachable" && found.reason === "daemon_not_running")) return "no_kernel";
+  if (found.state !== "found") return undefined;
+  const token = await place.token(found).catch(() => undefined);
+  return token === undefined ? undefined : count(found.port, token);
+}
 
 export interface CameWith {
   readonly archive: string;
@@ -121,8 +131,7 @@ export function macSteps(deps: {
   readonly inApplications: boolean;
   readonly macos: string;
   readonly openExternal: (url: string) => Promise<void>;
-  readonly kernelRuns: () => Promise<boolean>;
-  readonly sessions: () => Promise<number | undefined>;
+  readonly sessions: () => Promise<RunningSessions>;
 }): MacSteps {
   const home = homedir();
   const plist = join(home, "Library", "LaunchAgents", `${LABEL}.plist`);
@@ -217,7 +226,6 @@ export function macSteps(deps: {
         if (Date.now() - mtimeMs > LEFT_BEHIND_MS) await rm(left, { recursive: true, force: true });
       }
     },
-    kernelRuns: deps.kernelRuns,
     sessions: deps.sessions,
     tools,
     async help(what) {

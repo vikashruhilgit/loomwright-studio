@@ -45,7 +45,7 @@ import type { KernelUrls } from "./open-external";
 import { APP_USER_MODEL_ID } from "./notices";
 import { createPreferences, prefsDirFor, usesFakeOs } from "./settings";
 import type { Preferences } from "./settings";
-import { isMacSetupAction, isSetupAction, playedPcFile, setUpMac, setUpWindows } from "./setup";
+import { isMacSetupAction, isSetupAction, playedPcFile, sessionsAt, setUpMac, setUpWindows } from "./setup";
 import type { MacSetup, Setup } from "./setup";
 import { createTalk, fakeEars, helperDir, macEars } from "./talk";
 import { createPhraseTries } from "./phrase-tries";
@@ -443,14 +443,6 @@ function handleBridge(kernel: KernelConnection, prefs: Preferences, voice: Voice
   });
 }
 
-/** How many sessions the kernel has, or undefined when it doesn't answer. */
-async function sessionsOf(place: KernelPlace): Promise<number | undefined> {
-  const found = await place.where();
-  if (found.state !== "found") return undefined;
-  const token = await place.token(found).catch(() => undefined);
-  return token === undefined ? undefined : runningIn(found.port, token);
-}
-
 /** The owner's press on the update, by the word the window sent. */
 function macUpdate({ update }: MacSetup, word: UpdateWord): KernelUpdate {
   if (word === "update start") void update.start();
@@ -523,9 +515,7 @@ async function main(): Promise<void> {
     : await setUpMac({
         tell: (state) => send(CHANNELS.macSetupState, state),
         log,
-        // Answered, and not only there: `where()` finds one that is still starting.
-        kernelRuns: async () => (await sessionsOf(place)) !== undefined,
-        sessions: () => sessionsOf(place),
+        sessions: () => sessionsAt(place, runningIn),
       });
   const prefs = createPreferences({ env: process.env, isPackaged: app.isPackaged, dataDir });
   const voiceDir = (): string => prefsDirFor(process.env, app.isPackaged, () => app.getPath("userData"));

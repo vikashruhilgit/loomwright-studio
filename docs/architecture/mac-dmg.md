@@ -70,6 +70,7 @@ Code: `app/electron/setup/` (`mac-setup.ts` is the order of the steps, `mac.ts` 
 
 The owner drags the newer app over the old one. Its archive then has another version than the folder in the plist, and the band offers to finish the install, with [Windows'](windows-updates.md) words. After the press Studio unpacks, waits until `/status` lists no session, and runs the same install.
 
+- **A kernel that gives no answer isn't taken for an idle one.** It may be busy, so Studio goes on waiting, and the owner can stop that. Only without a kernel's process is there nothing to wait for.
 - **A session may still start during the wait.** On Windows the keeper holds new ones back; a Mac has no keeper. The install then waits for that one too. One that starts in the last moment ends as with any restart of the kernel, and goes on from its last step.
 - **Back to the one before** is the installer's work: the plist, the old folder, and the database when the new kernel had changed its form.
 - **From the code or from a DMG** is told by the Node in the plist: a DMG's kernel runs on the one beside it. One from the code is changed only after "Change it…" and a second yes. "Leave it" is kept in `mac-setup.json`, and Settings still has the button.
@@ -78,4 +79,4 @@ The owner drags the newer app over the old one. Its archive then has another ver
 
 `mac-setup.spec.ts` draws each page against a Mac played from a file, on any computer. `mac-first-start.spec.ts` runs on GitHub's Mac with the real archive and launchd: an archive with the mark of a download, the yes, a second start, a newer kernel, one that ends at once, and one from the code. Saved data is looked for after each. The app from the DMG takes no start options, so a test can't press its buttons; it is started from Applications and from another folder, and has to say what it found.
 
-The `Studio's DMG` workflow runs the owner's command on GitHub's Mac with an empty home folder and a checkout on another branch with unsaved files, and looks at them again afterwards. Then it runs a build that fails. Nothing is uploaded, because Claude's tool is inside.
+The `Studio's DMG` workflow runs the owner's command on GitHub's Mac with an empty home folder and a checkout on another branch with unsaved files, and looks at them again afterwards. Then it runs a build that fails. The DMG is never uploaded, because Claude's tool is inside; only the pictures of the first start are.

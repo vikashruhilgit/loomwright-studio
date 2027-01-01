@@ -22,6 +22,8 @@ export interface SavedMacSetup {
 
 /** The kernel that macOS starts at login. `ours`: a DMG put it there. */
 export type InstalledKernel = { readonly ours: boolean; readonly version: string | undefined } | "none" | "unknown";
+/** How many sessions the kernel has. `no_kernel`: none runs, surely. Undefined: there is one and it didn't say, which isn't the same as nothing. */
+export type RunningSessions = number | "no_kernel" | undefined;
 export type Unpacked = "ok" | "stopped" | "damaged" | "space" | "copy";
 export type Installed = { readonly ok: true } | { readonly ok: false; readonly said: string };
 
@@ -39,9 +41,8 @@ export interface MacSteps {
   install(): Promise<Installed>;
   /** Removes what `unpack` made. */
   clean(): Promise<void>;
-  kernelRuns(): Promise<boolean>;
-  /** How many sessions run. Undefined: the kernel didn't say. */
-  sessions(): Promise<number | undefined>;
+  /** One answer for both questions, whether the kernel runs and what runs in it, so that neither is taken for the other. */
+  sessions(): Promise<RunningSessions>;
   tools(): Promise<MacTools>;
   help(what: "git" | "gh" | "loomwright"): Promise<void>;
 }
@@ -84,6 +85,7 @@ export function createMacSetup({ mac, tell, quit, log, sleep, now }: MacSetupDep
   let failed: KernelUpdateStop | undefined;
   let stopAsked = false;
 
+  const kernelAnswers = async (): Promise<boolean> => typeof (await mac.sessions()) === "number";
   const at = (next: MacSetupState): void => {
     state = next;
     looked();
@@ -146,14 +148,14 @@ export function createMacSetup({ mac, tell, quit, log, sleep, now }: MacSetupDep
     keepsOwn = saved.keep_own === true;
     if (installed === "none") {
       // One that somebody started by hand.
-      if (await mac.kernelRuns()) return at({ step: "none" });
+      if (await kernelAnswers()) return at({ step: "none" });
       log("nothing is set up yet: Studio asks first");
       return ready();
     }
     if (installed === "unknown") return at({ step: "none" });
     if (saved.yes === true && installed.ours) {
       at({ step: "starting" });
-      for (const until = now() + ANSWERS_WITHIN_MS; !(await mac.kernelRuns()); await sleep(1_000)) {
+      for (const until = now() + ANSWERS_WITHIN_MS; !(await kernelAnswers()); await sleep(1_000)) {
         if (now() >= until) return fail("start", "kernel_no_answer");
       }
       if (installed.version !== mac.version) other = "ours";
@@ -199,9 +201,9 @@ export function createMacSetup({ mac, tell, quit, log, sleep, now }: MacSetupDep
       return log(`the new kernel was not taken (${unpacked}), so nothing was changed`);
     }
     for (;;) {
-      const running = (await mac.kernelRuns()) ? await mac.sessions() : 0;
+      const running = await mac.sessions();
       if (stopped()) return;
-      if (running === 0) break;
+      if (running === 0 || running === "no_kernel") break;
       changing = { state: "waiting", running: running ?? null, holds: false };
       await sleep(ASK_EVERY_MS);
       if (stopped()) return;
@@ -215,7 +217,7 @@ export function createMacSetup({ mac, tell, quit, log, sleep, now }: MacSetupDep
       return log("the new kernel runs");
     }
     // The installer puts the one from before back and waits for its answer. This asks it once more.
-    failed = (await mac.kernelRuns()) ? "no_start" : "no_kernel";
+    failed = (await kernelAnswers()) ? "no_start" : "no_kernel";
     log(`the new kernel didn't start: ${installed.said}`);
   }
 

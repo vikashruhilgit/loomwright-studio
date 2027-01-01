@@ -64,8 +64,10 @@ export async function playedMac(file: string): Promise<MacSteps> {
       }
     },
     clean: async () => undefined,
-    kernelRuns: async () => (await now()).kernel ?? false,
-    sessions: async () => (await now()).sessions ?? 0,
+    async sessions() {
+      const { kernel, sessions } = await now();
+      return kernel === true ? (sessions ?? 0) : "no_kernel";
+    },
     tools: async () => (await now()).tools ?? { git: false, gh: "missing", loomwright: false },
     help: (what) => asked(`help ${what}`),
   };
