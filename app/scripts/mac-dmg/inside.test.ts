@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -108,7 +108,7 @@ describe("a build's name", () => {
     const name = buildName(dir);
     writeFileSync(join(outside, "someone's.txt"), "two");
     expect(buildName(dir)).toBe(name);
-    rmSync(join(dir, "Versions", "Current"));
+    unlinkSync(join(dir, "Versions", "Current"));
     symlinkSync("B", join(dir, "Versions", "Current"));
     expect(buildName(dir)).not.toBe(name);
     rmSync(outside, { recursive: true });
