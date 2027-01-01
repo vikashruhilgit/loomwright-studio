@@ -49,6 +49,26 @@ function endWithRunner(app: ElectronApplication): ElectronApplication {
   return app;
 }
 
+/**
+ * `app.close()` asks the app to quit when it has nothing else in hand, as it is for a person who quits. Playwright's own way
+ * runs `app.quit()` at once, also in the middle of other code of the app. On a Mac that closed a window while macOS was still
+ * moving the keyboard to or from it, and Electron crashed: the box about the crash then lay over the next test's window.
+ */
+function quitsInTurn(app: ElectronApplication): ElectronApplication {
+  const close = app.close.bind(app);
+  app.close = async () => {
+    // It fails when the app is already gone, and then there is nothing to wait for.
+    await app
+      .evaluate(({ app: electron }) => {
+        const quit = electron.quit.bind(electron);
+        electron.quit = () => void setImmediate(quit);
+      })
+      .catch(() => undefined);
+    await close();
+  };
+  return app;
+}
+
 /** This process's environment without its unset keys, the shape `electron.launch({ env })` takes. */
 export function processEnv(): Record<string, string> {
   const env: Record<string, string> = {};
@@ -68,7 +88,7 @@ export async function launchApp(env: Readonly<Record<string, string>>, profile?:
   const hidden: Record<string, string> = hidesAppWindow(process.env, process.platform) ? { [HIDDEN_WINDOW_ENV]: "1" } : {};
   // On Windows a second Studio on one profile hands over to the first and ends, so each launch there has its own.
   if (process.platform === "win32") profile ??= mkdtempSync(join(tmpdir(), "studio-e2e-profile-"));
-  return endWithRunner(await electron.launch({ args: [...(profile === undefined ? [] : [`--user-data-dir=${profile}`]), ...switches, APP_DIR, ...args, ...NO_REOPEN], cwd: APP_DIR, env: { ...env, ...hidden } }));
+  return quitsInTurn(endWithRunner(await electron.launch({ args: [...(profile === undefined ? [] : [`--user-data-dir=${profile}`]), ...switches, APP_DIR, ...args, ...NO_REOPEN], cwd: APP_DIR, env: { ...env, ...hidden } })));
 }
 
 /**
@@ -121,7 +141,7 @@ export async function launchGallery(
   const env = { ...processEnv(), E2E_GALLERY: JSON.stringify({ ...target, ...size }) };
   let app: ElectronApplication | undefined;
   try {
-    app = endWithRunner(await electron.launch({ args: [main, ...NO_REOPEN], cwd: APP_DIR, env }));
+    app = quitsInTurn(endWithRunner(await electron.launch({ args: [main, ...NO_REOPEN], cwd: APP_DIR, env })));
     const page = await app.firstWindow();
     const launched = app;
     return {
