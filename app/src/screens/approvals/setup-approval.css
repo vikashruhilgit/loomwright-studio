@@ -32,10 +32,11 @@
   font-weight: 600;
 }
 .setup-group {
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-md);
   background: var(--surface);
   overflow: hidden;
+  box-shadow: var(--shadow-1);
 }
 .setup-group h3 {
   margin: 0;
@@ -121,7 +122,7 @@ button.setup-head:focus-visible {
   background: var(--diff-del-soft);
 }
 .setup-line[data-new] {
-  border-left-color: var(--attention);
+  border-left-color: var(--attention-edge);
 }
 .setup-sign {
   text-align: center;
@@ -177,7 +178,6 @@ button.setup-head:focus-visible {
   flex-direction: column;
   gap: var(--space-2);
   padding: var(--space-3) 0 var(--space-5);
-  border-top: 1px solid var(--hairline);
   background: var(--ground);
 }
 .setup-runs {

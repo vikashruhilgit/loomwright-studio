@@ -6,16 +6,18 @@
 .ticket-card {
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-md);
   background: var(--surface);
   transition: box-shadow var(--duration-instant) var(--ease-standard);
-}
-.ticket-card:hover {
   box-shadow: var(--shadow-1);
 }
+.ticket-card:hover {
+  box-shadow: var(--shadow-lift);
+}
 .ticket-card-wait {
-  border-color: var(--attention);
+  border-left: 5px solid transparent;
+  background: linear-gradient(to right, var(--attention-edge) 5px, var(--surface) 5px) border-box;
 }
 .ticket-card .ticket-face {
   border: 0;
@@ -175,7 +177,7 @@ p.parked-run-last {
 .parked-run-last-text {
   margin: 0;
   padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-sm);
   background: var(--surface-sunken);
   white-space: pre-wrap;

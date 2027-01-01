@@ -91,7 +91,7 @@
 .btn.chat-thread-hl {
   background: var(--attention-soft);
   color: var(--attention);
-  border-color: var(--attention);
+  box-shadow: none;
 }
 .chat-thread-pending {
   margin: 0;
@@ -105,9 +105,9 @@
   gap: var(--space-3);
   max-width: 560px;
   padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-md);
-  background: var(--surface);
+  background: var(--inset);
 }
 .chat-thread-info p {
   margin: 0;
@@ -251,11 +251,12 @@
   max-width: 100%;
   min-height: var(--control-height);
   padding: var(--space-0-5) var(--space-1) var(--space-0-5) var(--space-3);
-  border: 1px solid var(--border);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-md);
-  background: var(--surface);
+  background: var(--key);
   color: var(--ink);
   animation: chat-thread-fade var(--duration-fast) var(--ease-enter);
+  box-shadow: var(--shadow-key);
 }
 .chat-ref-chip > .chat-thread-icon {
   color: var(--ink-secondary);
@@ -270,8 +271,9 @@
   display: inline-flex;
   flex: none;
   overflow: hidden;
-  border: 1px solid var(--border);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
 }
 .chat-seg button {
   height: calc(var(--row-height) - var(--space-1));
@@ -283,12 +285,13 @@
   cursor: pointer;
 }
 .chat-seg button + button {
-  border-left: 1px solid var(--border);
 }
 .chat-seg button[aria-pressed="true"] {
-  background: var(--accent-soft);
+  background: var(--key);
   color: var(--accent);
   font-weight: 500;
+  box-shadow: var(--shadow-key);
+  border-radius: inherit;
 }
 
 /* The summary preview (.dlg.wide, .sumtext). */

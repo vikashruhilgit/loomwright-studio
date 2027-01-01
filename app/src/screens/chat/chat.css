@@ -21,7 +21,8 @@
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-3) var(--space-5);
-  border-bottom: 1px solid var(--hairline);
+  position: relative;
+  z-index: 1;
 }
 .chat-with {
   color: var(--ink-secondary);
@@ -35,6 +36,24 @@
 }
 .chat-spacer {
   flex: 1;
+}
+/* The thread fades out under what stands over it, instead of being cut by a line. */
+.chat-titlerow::after,
+.chat-composer::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  pointer-events: none;
+}
+.chat-titlerow::after {
+  top: 100%;
+  height: var(--space-3);
+  background: linear-gradient(var(--ground), transparent);
+}
+.chat-composer::before {
+  bottom: 100%;
+  height: var(--space-4);
+  background: linear-gradient(transparent, var(--ground));
 }
 .chat-scroll {
   flex: 1;
@@ -93,7 +112,7 @@
 .chat-quote {
   margin: 0;
   padding: var(--space-2) var(--space-3);
-  border-left: 2px solid var(--hairline);
+  border-left: 3px solid transparent;
   background: var(--surface-sunken);
   border-radius: var(--radius-sm);
 }
@@ -159,17 +178,31 @@
 }
 .chat-card {
   padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-md);
   background: var(--surface);
+  box-shadow: var(--shadow-1);
 }
 .chat-card.nested {
   margin-top: var(--space-3);
   background: var(--surface-sunken);
-  border-color: var(--surface-sunken);
+  box-shadow: none;
 }
 .chat-charter {
-  border-left: 3px solid var(--attention);
+  border-left: 5px solid transparent;
+  background: linear-gradient(to right, var(--attention-edge) 5px, var(--surface) 5px) border-box;
+}
+/* What waits says so in the strip's colour. */
+.chat-charter .chat-card-meta {
+  color: var(--attention);
+}
+/* A part of the card, not a card in it. */
+.chat-card .approvals-well {
+  background: var(--inset);
+  box-shadow: none;
+}
+.chat-card .approvals-charter-job {
+  background: var(--surface);
 }
 .chat-card-head {
   display: flex;
@@ -295,7 +328,7 @@
 /* A kernel decision message (`source` approval:<id>): the kernel's words, never the owner's bubble. */
 .chat-kernel {
   padding: var(--space-2) var(--space-3);
-  border-left: 2px solid var(--accent);
+  border-left: 3px solid var(--accent);
   border-radius: var(--radius-sm);
   background: var(--surface-sunken);
 }
@@ -312,7 +345,7 @@
   color: var(--ink);
 }
 .chat-kernel[data-tone="attention"] {
-  border-left-color: var(--attention);
+  border-left-color: var(--attention-edge);
 }
 .chat-quote[data-unfinished] {
   border-left-color: var(--danger);
@@ -348,12 +381,11 @@
 .chat-archived {
   margin: 0;
   padding: var(--space-3) var(--space-5);
-  border-top: 1px solid var(--hairline);
   color: var(--ink-secondary);
 }
 .chat-composer {
   padding: var(--space-3) var(--space-5) var(--space-4);
-  border-top: 1px solid var(--hairline);
+  position: relative;
 }
 /* The other choices of a suggested reply (D272), under the box. */
 .chat-composer > .suggested-others {
@@ -560,7 +592,6 @@
   flex-direction: column;
   gap: var(--space-1);
   padding: var(--space-3) var(--space-4);
-  border-top: 1px solid var(--hairline);
 }
 .charter-ask-where {
   margin: 0;
@@ -573,12 +604,14 @@
   width: 100%;
   min-height: calc(var(--control-height) * 2);
   padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--border);
+  border: 1px solid var(--edge);
+  border-bottom-color: var(--border);
   border-radius: var(--radius-sm);
-  background: var(--surface);
+  background: var(--field);
   color: var(--ink);
   font: inherit;
   resize: vertical;
+  box-shadow: var(--shadow-well);
 }
 .charter-ask-field:focus-visible {
   outline: 2px solid var(--focus);
@@ -659,9 +692,9 @@
   gap: var(--space-3);
   margin: 0 var(--space-4) var(--space-3);
   padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--accent);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-md);
-  background: var(--surface);
+  background: var(--accent-soft);
 }
 .charter-wsq-title {
   margin: 0;
@@ -681,8 +714,9 @@
   margin: 0;
   padding: 0;
   list-style: none;
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-sm);
+  background: var(--surface);
 }
 .charter-wsq-row {
   display: flex;
@@ -709,9 +743,10 @@
 }
 .chat-charter-old {
   margin-bottom: var(--space-2);
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-md);
   background: var(--surface);
+  box-shadow: var(--shadow-1);
 }
 .chat-charter-old-line {
   padding: var(--space-2) var(--space-3);
@@ -725,7 +760,6 @@
   outline-offset: 2px;
 }
 .chat-charter-old[open] > .chat-charter-old-line {
-  border-bottom: 1px solid var(--hairline);
   border-radius: var(--radius-md) var(--radius-md) 0 0;
 }
 

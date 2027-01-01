@@ -188,11 +188,12 @@
 .tasks-none {
   margin: 0;
   padding: var(--space-3);
-  border: 1px dashed var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-md);
   color: var(--ink-tertiary);
   font-size: var(--type-caption-size);
   line-height: var(--type-caption-line);
+  background: var(--surface-sunken);
 }
 /* D196: shown late, like the loaders, so a quick read does not flash it. */
 .tasks-unknown {
@@ -206,11 +207,12 @@
   gap: var(--space-2);
   margin: 0 0 var(--space-2);
   padding: var(--space-3);
-  border: 1px solid var(--parked);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-md);
   color: var(--ink-secondary);
   font-size: var(--type-caption-size);
   line-height: var(--type-caption-line);
+  background: var(--parked-soft);
 }
 /* The cards stand side by side where the column has the room, newest first from left to right. */
 .tasks-cards {
@@ -237,7 +239,7 @@
   box-sizing: border-box;
   width: 100%;
   padding: var(--space-3);
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-md);
   background: var(--surface);
   color: var(--ink);
@@ -245,16 +247,18 @@
   text-align: left;
   cursor: pointer;
   transition: box-shadow var(--duration-instant) var(--ease-standard);
+  box-shadow: var(--shadow-1);
 }
 .tasks-card:hover:not([aria-disabled="true"]) {
-  box-shadow: var(--shadow-1);
+  box-shadow: var(--shadow-lift);
 }
 .tasks-card:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 .tasks-card-wait {
-  border-color: var(--attention);
+  border-left: 5px solid transparent;
+  background: linear-gradient(to right, var(--attention-edge) 5px, var(--surface) 5px) border-box;
 }
 .tasks-card[aria-disabled="true"] {
   cursor: default;
@@ -304,9 +308,10 @@
   flex-direction: column;
   gap: var(--space-2);
   padding: var(--space-3);
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-md);
   background: var(--surface);
+  box-shadow: var(--shadow-1);
 }
 .tasks-skel i:nth-child(2) {
   width: 70%;
@@ -356,9 +361,9 @@
   max-width: 480px;
   margin: auto;
   padding: var(--space-5);
-  border: 1px solid var(--danger);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-md);
-  background: var(--surface);
+  background: var(--danger-soft);
   text-align: left;
 }
 .tasks-fail-title {
@@ -455,7 +460,6 @@
   /* One row bounded by the screen: an implicit `auto` row would grow to the log's full height, so it never scrolls. */
   grid-template-rows: minmax(0, 1fr);
   min-height: 0;
-  border-top: 1px solid var(--hairline);
 }
 .tasks-history {
   display: flex;
@@ -463,7 +467,6 @@
   gap: var(--space-1);
   min-height: 0;
   padding: var(--space-2);
-  border-right: 1px solid var(--hairline);
   overflow: auto;
 }
 .tasks-history-head {
@@ -489,9 +492,10 @@
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-0-5);
   padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-md);
   background: var(--surface);
+  box-shadow: var(--shadow-1);
 }
 .tasks-event-top {
   display: flex;
@@ -571,7 +575,6 @@
   flex: none;
   min-height: 44px;
   padding: var(--space-2) var(--space-4);
-  border-bottom: 1px solid var(--hairline);
   background: var(--surface);
   color: var(--ink);
   font-weight: var(--type-body-strong-weight);
@@ -721,9 +724,9 @@
   flex: none;
   height: 22px;
   padding: 0 var(--space-2);
-  border: 1px solid var(--danger);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-full);
-  background: none;
+  background: var(--danger-soft);
   color: var(--danger);
   font: inherit;
   font-size: var(--type-caption-size);
@@ -772,12 +775,13 @@
   gap: var(--space-2);
   height: var(--row-height);
   padding: 0 var(--space-3);
-  border: 1px solid var(--border);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-full);
-  background: var(--surface);
+  background: var(--key);
   color: var(--ink);
   font: inherit;
   cursor: pointer;
+  box-shadow: var(--shadow-key);
 }
 /* Kind is a different question from State: square corners, no dot. */
 .tasks-chip[data-group="kind"] {
@@ -787,10 +791,9 @@
   color: var(--ink-secondary);
   font-variant-numeric: tabular-nums;
 }
-/* A chip that would show nothing steps back: no fill, no dot, quieter ink. Its edge stays (3:1), so it still reads
- * as a control and can still be pressed. */
+/* A chip that would show nothing steps back: a sunken fill, no dot, quieter ink. It can still be pressed. */
 .tasks-chip[data-empty="true"] {
-  background: transparent;
+  background: var(--surface-sunken);
   color: var(--ink-tertiary);
 }
 .tasks-chip[data-empty="true"] .tasks-chip-count {
@@ -798,7 +801,7 @@
 }
 /* Needs you, holding a card: the attention tone the band and the Waiting on you column wear. */
 .tasks-chip[data-alert="true"] {
-  border-color: var(--attention);
+  box-shadow: none;
   background: var(--attention-soft);
   color: var(--attention);
   font-weight: 500;
@@ -807,16 +810,16 @@
   color: inherit;
 }
 .tasks-chip:hover {
-  border-color: var(--ink-tertiary);
+  background: var(--key-hover);
   color: var(--ink);
 }
 .tasks-chip[data-alert="true"]:hover {
-  border-color: var(--attention);
+  background: var(--attention-soft);
   color: var(--attention);
 }
 .tasks-chip[aria-pressed="true"],
 .tasks-chip[aria-pressed="true"]:hover {
-  border-color: var(--accent);
+  box-shadow: none;
   background: var(--accent-soft);
   color: var(--accent);
   font-weight: 500;

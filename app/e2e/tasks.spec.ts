@@ -1628,7 +1628,7 @@ test("D126: the field and its list show their edge at rest (3:1) and their text 
   };
   const words = ".tasks-col-label:not(:has(button)), .tasks-head-press, .tasks-col-head .badge, .tasks-failed, .tasks-tag, .tasks-subtitle";
   await searchField(page).click();
-  await check("list", ".tasks-failed", ".tasks-pick, .tasks-pick-count, .tasks-picks-head");
+  await check("list", ".tasks-find .field", ".tasks-pick, .tasks-pick-count, .tasks-picks-head");
   await page.getByRole("option", { name: "Sessions 4" }).click();
   await blur(page);
   await page.mouse.move(0, 0);
