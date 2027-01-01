@@ -1,0 +1,209 @@
+// The order of the first start on a Mac and of a later DMG, against a Mac of this test's own.
+import { describe, expect, it } from "vitest";
+import type { MacSetupState } from "../../src/api/mac-setup";
+import { ANSWERS_WITHIN_MS, createMacSetup } from "./mac-setup";
+import type { Installed, InstalledKernel, MacSetup, MacSteps, SavedMacSetup, Unpacked } from "./mac-setup";
+
+const NEW = "0.0.2+new";
+const OURS: InstalledKernel = { ours: true, version: "0.0.1+old" };
+const OWN: InstalledKernel = { ours: false, version: "0.0.0" };
+const NO_START: Installed = { ok: false, said: "it ended" };
+
+interface Play {
+  place?: ReturnType<MacSteps["place"]>;
+  free?: number | null;
+  installed?: InstalledKernel;
+  saved?: SavedMacSetup;
+  unpacked?: Unpacked | Error;
+  install?: Installed | Error;
+  kernel?: boolean;
+  sessions?: (number | undefined)[];
+  onUnpack?: () => void;
+}
+
+function play(mac: Play): { readonly setup: MacSetup; readonly did: string[]; readonly told: MacSetupState[]; readonly steps: () => string[]; readonly saved: () => SavedMacSetup } {
+  const did: string[] = [];
+  const told: MacSetupState[] = [];
+  let clock = 0;
+  let saved = mac.saved ?? {};
+  const or = <T,>(value: T | Error): T => {
+    if (value instanceof Error) throw value;
+    return value;
+  };
+  const setup = createMacSetup({
+    tell: (state) => told.push(state),
+    quit: () => did.push("quit"),
+    log: () => undefined,
+    now: () => clock,
+    sleep: async (ms) => void (clock += ms),
+    mac: {
+      version: NEW,
+      place: () => mac.place ?? "applications",
+      read: async () => ({ macos: "26.1", free_gb: mac.free === undefined ? 100 : mac.free }),
+      installed: async () => mac.installed ?? "none",
+      saved: async () => saved,
+      save: async (next) => void (saved = next),
+      async unpack(progress) {
+        did.push("unpack");
+        progress(40);
+        mac.onUnpack?.();
+        return or(mac.unpacked ?? "ok");
+      },
+      async install() {
+        did.push("install");
+        return or(mac.install ?? { ok: true });
+      },
+      clean: async () => void did.push("clean"),
+      kernelRuns: async () => mac.kernel ?? false,
+      sessions: async () => (mac.sessions ?? [0]).shift(),
+      tools: async () => ({ git: false, gh: "missing", loomwright: false }),
+      help: async (what) => void did.push(what),
+    },
+  });
+  return { setup, did, told, steps: () => told.map(({ step }) => step), saved: () => saved };
+}
+
+describe("the first start", () => {
+  it("only says where to drag Studio when it was opened from the disk file or another folder", async () => {
+    for (const place of ["disk", "elsewhere"] as const) {
+      const { setup, did, saved } = play({ place });
+      await setup.begin();
+      expect(await setup.get()).toEqual({ step: "move", from: place });
+      await setup.press("go");
+      expect(did).toEqual([]);
+      await setup.press("quit");
+      expect(did).toEqual(["quit"]);
+      expect(saved()).toEqual({});
+    }
+  });
+
+  it("changes nothing before the yes, then copies, installs, and says what is missing until it is left", async () => {
+    const { setup, did, steps, saved } = play({});
+    await setup.begin();
+    expect(steps()).toEqual(["checking", "ready"]);
+    expect(did).toEqual(["clean"]);
+    expect(saved()).toEqual({});
+    await setup.press("go");
+    expect(steps()).toEqual(["checking", "ready", "copying", "copying", "starting", "missing"]);
+    expect(did).toEqual(["clean", "unpack", "install", "clean"]);
+    expect(saved()).toEqual({ yes: true });
+    await setup.press("git");
+    expect(did.at(-1)).toBe("git");
+    await setup.press("open");
+    expect(await setup.get()).toEqual({ step: "none" });
+    expect(saved()).toEqual({});
+  });
+
+  it("doesn't take a yes when there is too little space, and looks again", async () => {
+    const mac: Play = { free: 2 };
+    const { setup, did } = play(mac);
+    await setup.begin();
+    expect(await setup.get()).toMatchObject({ step: "ready", space: false });
+    await setup.press("go");
+    expect(did).toEqual(["clean"]);
+    mac.free = null;
+    await setup.press("check");
+    expect(await setup.get()).toMatchObject({ step: "ready", space: true });
+  });
+
+  it("says why it stopped, leaves nothing half-copied, and can be tried again", async () => {
+    const mac: Play = { unpacked: "damaged" };
+    const { setup, did } = play(mac);
+    await setup.begin();
+    await setup.press("go");
+    expect(await setup.get()).toMatchObject({ step: "failed", failure: { why: "damaged" } });
+    expect(did).toEqual(["clean", "unpack", "clean"]);
+    mac.unpacked = "ok";
+    mac.install = NO_START;
+    await setup.press("go");
+    expect(await setup.get()).toMatchObject({ step: "failed", failure: { why: "start", said: "it ended" } });
+    mac.install = new Error("boom");
+    await setup.press("go");
+    expect(await setup.get()).toMatchObject({ step: "failed", failure: { why: "start" } });
+    expect(did.at(-1)).toBe("clean");
+    mac.install = { ok: true };
+    await setup.press("go");
+    expect(await setup.get()).toMatchObject({ step: "missing" });
+  });
+
+  it("goes on after Studio was quit in the middle", async () => {
+    const { setup, did } = play({ saved: { yes: true }, installed: { ours: true, version: NEW }, kernel: true });
+    await setup.begin();
+    expect(await setup.get()).toMatchObject({ step: "missing" });
+    expect(did).not.toContain("install");
+
+    const silent = play({ saved: { yes: true }, installed: { ours: true, version: NEW } });
+    await silent.setup.begin();
+    expect(await silent.setup.get()).toMatchObject({ step: "failed", failure: { code: "kernel_no_answer", when: new Date(ANSWERS_WITHIN_MS).toISOString() } });
+  });
+
+  it("is never drawn where a kernel is there already, or where it can't be told", async () => {
+    for (const mac of [{ installed: OURS }, { installed: OWN }, { installed: "unknown" }, { kernel: true }] as const) {
+      const { setup, told } = play(mac);
+      await setup.begin();
+      expect(told).toEqual([{ step: "none" }]);
+    }
+  });
+});
+
+describe("a later DMG", () => {
+  const begun = async (mac: Play): Promise<ReturnType<typeof play>> => {
+    const played = play(mac);
+    await played.setup.begin();
+    return played;
+  };
+
+  it("has nothing to offer when the kernel is this Studio's", async () => {
+    const { setup, did } = await begun({ installed: { ours: true, version: NEW } });
+    expect(setup.update.state()).toEqual({ state: "none" });
+    await setup.update.start();
+    expect(did).toEqual(["clean"]);
+  });
+
+  it("offers the change, waits for every session, and then changes", async () => {
+    const { setup, did } = await begun({ installed: OURS, kernel: true, sessions: [2, undefined, 0] });
+    expect(setup.update.state()).toEqual({ state: "offered", fits: true });
+    expect(did).toEqual(["clean"]);
+    await setup.update.start();
+    expect(did).toEqual(["clean", "unpack", "install", "clean"]);
+    expect(setup.update.state()).toEqual({ state: "none" });
+  });
+
+  it("says so when the new one didn't start and the old one is back, and when neither runs", async () => {
+    const mac: Play = { installed: OURS, install: NO_START, kernel: true };
+    const { setup } = await begun(mac);
+    await setup.update.start();
+    expect(setup.update.state()).toEqual({ state: "offered", fits: true, failed: "no_start" });
+    mac.kernel = false;
+    await setup.update.start();
+    expect(setup.update.state()).toMatchObject({ failed: "no_kernel" });
+    mac.unpacked = "damaged";
+    await setup.update.start();
+    expect(setup.update.state()).toMatchObject({ failed: "damaged" });
+    mac.unpacked = new Error("no folder");
+    await setup.update.start();
+    expect(setup.update.state()).toMatchObject({ failed: "copy" });
+  });
+
+  it("stops when the owner says so, before the kernel is touched", async () => {
+    const mac: Play = { installed: OURS };
+    const { setup, did } = await begun(mac);
+    mac.onUnpack = () => setup.update.stop();
+    await setup.update.start();
+    expect(did).toEqual(["clean", "unpack", "clean"]);
+    expect(setup.update.state()).toEqual({ state: "offered", fits: true });
+  });
+
+  it("leaves a kernel from the code alone, remembers that, and changes it only on a yes", async () => {
+    const { setup, did, saved } = await begun({ installed: OWN });
+    expect(setup.update.state()).toEqual({ state: "own", kept: false });
+    await setup.update.keep();
+    expect(saved()).toEqual({ keep_own: true });
+    expect(setup.update.state()).toEqual({ state: "own", kept: true });
+    expect(did).toEqual(["clean"]);
+    const again = await begun({ installed: OWN, saved: { keep_own: true } });
+    expect(again.setup.update.state()).toEqual({ state: "own", kept: true });
+    await again.setup.update.start();
+    expect(again.did).toContain("install");
+  });
+});

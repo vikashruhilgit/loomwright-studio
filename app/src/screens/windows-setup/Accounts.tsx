@@ -17,12 +17,12 @@ import { send } from "../loomwright/cockpit-api";
 import { ProjectCopyList, useProjectCopies } from "../settings/ProjectCopies";
 import { choiceNote, keyNote } from "../settings/ProviderChoice";
 import { API_KEY_PROVIDER, parseSettings, providerReady } from "../settings/model";
-import { Heading, MarkSign } from "./parts";
+import { Heading, Line } from "./parts";
 
 const AGAIN_MS = 1_000;
 
 /** Whether the sessions run on a saved API key. `undefined` until the kernel says. */
-function useKeySaved(api: StudioBridge): { readonly saved: boolean | undefined; readonly mark: () => void } {
+export function useKeySaved(api: StudioBridge): { readonly saved: boolean | undefined; readonly mark: () => void } {
   const [saved, setSaved] = useState<boolean>();
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -44,7 +44,7 @@ function useKeySaved(api: StudioBridge): { readonly saved: boolean | undefined; 
   return { saved, mark: () => setSaved(true) };
 }
 
-function KeyField({ api, onSaved }: { readonly api: StudioBridge; readonly onSaved: () => void }) {
+export function KeyField({ api, onSaved }: { readonly api: StudioBridge; readonly onSaved: () => void }) {
   const field = useRef<HTMLInputElement>(null);
   const [filled, setFilled] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -118,22 +118,6 @@ function GitHubDialogs({ api, open, onOpen }: { readonly api: StudioBridge; read
   }, [connected]);
   if (open.kind === "token") return <ConnectSheet api={api} mode="connect" onClose={() => onOpen(undefined)} onConnected={() => onOpen(undefined)} />;
   return <AppSetupSheet key={open.run} api={api} events={eventLog} connector={connector} onClose={() => onOpen(undefined)} onSetUpAgain={() => onOpen("app")} onPasteToken={() => onOpen("token")} />;
-}
-
-function Line({ n, done, title, note, end, children }: { readonly n: number; readonly done: boolean; readonly title: string; readonly note?: string; readonly end?: ReactNode; readonly children?: ReactNode }) {
-  return (
-    <li>
-      <div className="wset-row">
-        <MarkSign mark={done ? "ok" : "next"} n={n} />
-        <div>
-          <strong>{title}</strong>
-          {note === undefined ? null : <small>{note}</small>}
-        </div>
-        {typeof end === "string" ? <span className="wset-value">{end}</span> : end}
-      </div>
-      {children}
-    </li>
-  );
 }
 
 export function Accounts({ api, onDone }: { readonly api: StudioBridge; readonly onDone: () => void }) {

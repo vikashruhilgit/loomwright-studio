@@ -18,6 +18,7 @@ import type {
   KernelConnectionState,
   KernelLogReveal,
   KernelUpdate,
+  KernelUpdateBridge,
   MicrophoneState,
   KeptTabsAction,
   KeptTabsAnswer,
@@ -49,7 +50,8 @@ import type {
   VoiceSettings,
   WindowPlace,
 } from "../src/api/contract";
-import { CHANNELS, HAS_KEPT_TABS, HAS_OWN_TABS, PLAYS_WINDOWS } from "./channels";
+import type { MacSetupAction, MacSetupState } from "../src/api/mac-setup";
+import { CHANNELS, HAS_KEPT_TABS, HAS_MAC_SETUP, HAS_OWN_TABS, PLAYS_WINDOWS } from "./channels";
 
 /** Subscribe to a main -> renderer channel; the listener gets only the payload, never the IPC event. */
 function listen<T>(channel: string, listener: (value: T) => void): () => void {
@@ -140,6 +142,19 @@ const windows: Pick<StudioBridge, "setup" | "kernelUpdate"> = {
   },
 };
 
+/** The first start on a Mac from a DMG, and a later DMG (D344). */
+const mac: Pick<StudioBridge, "macSetup" | "kernelUpdate"> = {
+  macSetup: {
+    get: () => ipcRenderer.invoke(CHANNELS.macSetupGet) as Promise<MacSetupState>,
+    press: (action: MacSetupAction) => ipcRenderer.invoke(CHANNELS.macSetupPress, action) as Promise<void>,
+    onState: (listener: (state: MacSetupState) => void) => listen(CHANNELS.macSetupState, listener),
+  },
+  kernelUpdate: {
+    ...(windows.kernelUpdate as KernelUpdateBridge),
+    keep: () => ipcRenderer.invoke(CHANNELS.kernelUpdateKeep) as Promise<KernelUpdate>,
+  },
+};
+
 /** The sites the owner stays signed in to (D283), where the main process says they are on. */
 const keptTabs: Pick<StudioBridge, "keptTabs"> = {
   keptTabs: {
@@ -197,6 +212,7 @@ const api: StudioBridge = {
     answer: (how: "close" | "quit" | "cancel") => ipcRenderer.invoke(CHANNELS.quitAnswer, how) as Promise<void>,
   },
   ...(WINDOWS ? windows : talking),
+  ...(process.argv.includes(HAS_MAC_SETUP) ? mac : {}),
   ...(process.argv.includes(HAS_OWN_TABS) ? ownTabs : {}),
   ...(process.argv.includes(HAS_KEPT_TABS) ? keptTabs : {}),
 };

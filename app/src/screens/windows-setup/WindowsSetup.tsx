@@ -9,7 +9,7 @@ import { FailureInfo } from "../../components/Failure/Failure";
 import { keepFailure } from "../../components/Failure/failure-log";
 import { timeText } from "../../components/format";
 import { Accounts } from "./Accounts";
-import { Heading, MarkSign } from "./parts";
+import { Heading, List, Rows } from "./parts";
 import { type Row, blockWords, pcRows, stopWords } from "./words";
 import "./windows-setup.css";
 
@@ -17,44 +17,6 @@ const TURN_ON = "Turn on Linux on Windows";
 const RESTART = "Restart the PC";
 const PUT_IN = "Put in Studio's Linux";
 const KERNEL: Pick<Row, "title" | "note"> = { title: "Start Wright's kernel", note: "It runs in the background, also when this window is closed." };
-
-function Rows({ rows, percent }: { readonly rows: readonly Row[]; readonly percent?: number | undefined }) {
-  return (
-    <ul className="wset-card">
-      {rows.map((row, i) => (
-        <li key={row.title} className="wset-row">
-          <MarkSign mark={row.mark} n={i + 1} />
-          <div>
-            <strong>{row.title}</strong>
-            {row.note === undefined ? null : <small>{row.note}</small>}
-            {row.mark === "now" && percent !== undefined ? (
-              <div className="wset-bar" role="progressbar" aria-label={row.title} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
-                <i style={{ width: `${percent}%` }} />
-              </div>
-            ) : null}
-          </div>
-          <span className="wset-value">{row.value}</span>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-/** `*Recovery*` in a sentence is what to look for on the screen. */
-const withNames = (text: string): ReactNode => text.split("*").map((part, i) => (i % 2 === 1 ? <b key={i}>{part}</b> : part));
-
-function List({ title, steps }: { readonly title: string; readonly steps: readonly string[] }) {
-  return (
-    <div>
-      <h2>{title}</h2>
-      <ol>
-        {steps.map((step) => (
-          <li key={step}>{withNames(step)}</li>
-        ))}
-      </ol>
-    </div>
-  );
-}
 
 const PUTS_IN = "*Studio puts in its own Linux.* It can't open your Windows files. Any other Linux you have stays as it is.";
 const ASKS = "*Windows asks for an administrator.* Studio itself never becomes one.";

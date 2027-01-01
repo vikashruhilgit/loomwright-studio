@@ -16,6 +16,8 @@ on:
       - app/floating-window/**
       - app/scripts/**
       - app/src/screens/mac-setup/**
+      - app/src/shell/KernelUpdate.tsx
+      - app/e2e/mac-*.spec.ts
       - app/package.json
       - app/package-lock.json
       - kernel/scripts/**
@@ -38,7 +40,7 @@ jobs:
   dmg:
     name: DMG on a Mac
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -76,3 +78,55 @@ jobs:
           test "$(ls "$DMG_HOME/Studio DMGs" | wc -l)" -eq 1
           if ls -d "$DMG_HOME/Library/Caches/loomwright-studio-dmg/build."*; then exit 1; fi
           git reset -q --hard HEAD~1
+
+      - name: Drag Studio to Applications
+        run: |
+          set -euo pipefail
+          disk="$RUNNER_TEMP/disk"
+          hdiutil attach -quiet -nobrowse -readonly -mountpoint "$disk" "$DMG_HOME/Studio DMGs/"*.dmg
+          ditto "$disk/Loomwright Studio.app" "/Applications/Loomwright Studio.app"
+          hdiutil detach -quiet -force "$disk"
+
+      # The handed-over app itself, which nothing can look inside of (D244): it only says what it would do.
+      - name: The app from the DMG sets nothing up before a yes
+        run: |
+          set -euo pipefail
+          says() {
+            "$1/Contents/MacOS/Loomwright Studio" > "$RUNNER_TEMP/said" 2>&1 & app=$!
+            for _ in $(seq 60); do if grep -q "$2" "$RUNNER_TEMP/said"; then break; fi; sleep 1; done
+            kill "$app" && wait "$app" || true
+            cat "$RUNNER_TEMP/said"
+            grep -q "$2" "$RUNNER_TEMP/said"
+          }
+          says "/Applications/Loomwright Studio.app" "nothing is set up yet: Studio asks first"
+          ditto "/Applications/Loomwright Studio.app" "$RUNNER_TEMP/Downloads/Loomwright Studio.app"
+          says "$RUNNER_TEMP/Downloads/Loomwright Studio.app" "wasn't opened from Applications"
+          test ! -e "$HOME/.loomwright-studio/app"
+          test ! -e "$HOME/Library/LaunchAgents/com.loomwright.studio.kernel.plist"
+
+      - name: Build the window for the test
+        working-directory: app
+        run: |
+          npm ci
+          npm run build
+          node node_modules/electron/install.js
+
+      - name: The yes, a later DMG, one that doesn't start, and a kernel from the code
+        working-directory: app
+        env:
+          STUDIO_DMG_APP: /Applications/Loomwright Studio.app
+        run: npx playwright test e2e/mac-first-start.spec.ts e2e/mac-setup.spec.ts --workers=1
+
+      - name: The kernel's log
+        if: failure()
+        run: tail -n 60 "$HOME/.loomwright-studio/logs/kernel.err.log" || true
+
+      # Pictures only. Nothing of the DMG is uploaded (D276).
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mac-first-start-pictures
+          path: app/test-results/**/*.png
+          if-no-files-found: ignore
+          retention-days: 7

@@ -1,0 +1,78 @@
+// What the first start reads from a Mac and how it unpacks the archive. The install itself runs on GitHub's Mac
+// (`.github/workflows/mac-dmg.yml`).
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { agentOf, cameWith, kernelOf, placeOf, unpack } from "./mac";
+
+let dir: string;
+beforeEach(() => (dir = mkdtempSync(join(tmpdir(), "studio-mac-"))));
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+describe("where Studio was opened from", () => {
+  it("knows the disk file and macOS's hidden place", () => {
+    expect(placeOf("/Applications/Loomwright Studio.app/Contents/MacOS/Loomwright Studio", true)).toBe("applications");
+    expect(placeOf("/Volumes/Loomwright Studio/Loomwright Studio.app/Contents/MacOS/Loomwright Studio", false)).toBe("disk");
+    expect(placeOf("/private/var/folders/x/AppTranslocation/y/d/Loomwright Studio.app/Contents/MacOS/Loomwright Studio", false)).toBe("elsewhere");
+  });
+});
+
+describe("the kernel macOS starts", () => {
+  const plist = (...program: unknown[]): string => JSON.stringify({ ProgramArguments: program, EnvironmentVariables: { PATH: "/bin", N: 1 } });
+
+  it("is a DMG's when it runs on the Node beside it", () => {
+    const agent = agentOf(plist("/h/app/0.0.5+abc/runtime/node", "/h/app/0.0.5+abc/dist/daemon.js"));
+    expect(agent).toEqual({ program: ["/h/app/0.0.5+abc/runtime/node", "/h/app/0.0.5+abc/dist/daemon.js"], env: { PATH: "/bin" } });
+    expect(kernelOf(agent!)).toEqual({ ours: true, version: "0.0.5+abc" });
+  });
+
+  it("is the owner's own when it runs on a Node of the Mac, or is something else", () => {
+    expect(kernelOf(agentOf(plist("/opt/homebrew/bin/node", "/h/app/0.0.0/dist/daemon.js"))!)).toEqual({ ours: false, version: "0.0.0" });
+    expect(kernelOf(agentOf(plist("/bin/other"))!)).toEqual({ ours: false, version: undefined });
+    for (const json of ["", "null", "{}", plist(1)]) expect(agentOf(json)).toBeUndefined();
+  });
+});
+
+describe.skipIf(process.platform === "win32")("the archive", () => {
+  const make = (): { archive: string; sha256: string; version: string } => {
+    mkdirSync(join(dir, "in", "dist"), { recursive: true });
+    writeFileSync(join(dir, "in", "dist", "a.js"), "a".repeat(200_000));
+    const archive = join(dir, "a.tar.gz");
+    execFileSync("/usr/bin/tar", ["-czf", archive, "-C", join(dir, "in"), "."]);
+    mkdirSync(join(dir, "out"));
+    return { archive, sha256: createHash("sha256").update(readFileSync(archive)).digest("hex"), version: "1" };
+  };
+
+  it("is unpacked when it is whole", async () => {
+    const shown: number[] = [];
+    expect(await unpack(make(), join(dir, "out"), (percent) => shown.push(percent), () => false)).toBe("ok");
+    expect(readFileSync(join(dir, "out", "dist", "a.js"), "utf8")).toHaveLength(200_000);
+    expect(shown.at(-1)).toBe(99);
+  });
+
+  it("writes nothing when its checksum is another one", async () => {
+    expect(await unpack({ ...make(), sha256: "0".repeat(64) }, join(dir, "out"), () => undefined, () => false)).toBe("damaged");
+    expect(() => readFileSync(join(dir, "out", "dist", "a.js"))).toThrow();
+  });
+
+  it("stops when it is told to, and says when it can't be written", async () => {
+    const came = make();
+    expect(await unpack(came, join(dir, "out"), () => undefined, () => true)).toBe("stopped");
+    expect(await unpack(came, join(dir, "not-there"), () => undefined, () => false)).toBe("copy");
+  });
+});
+
+describe("what came with Studio", () => {
+  it("is only taken with its checksum and version", async () => {
+    expect(await cameWith(dir)).toBeUndefined();
+    mkdirSync(join(dir, "kernel"));
+    const about = join(dir, "kernel", "studio-kernel.json");
+    writeFileSync(about, JSON.stringify({ sha256: "x", version: "1" }));
+    expect(await cameWith(dir)).toBeUndefined();
+    writeFileSync(about, JSON.stringify({ sha256: "a".repeat(64), version: "1" }));
+    expect(await cameWith(dir)).toEqual({ archive: join(dir, "kernel", "studio-kernel.tar.gz"), sha256: "a".repeat(64), version: "1" });
+  });
+});
