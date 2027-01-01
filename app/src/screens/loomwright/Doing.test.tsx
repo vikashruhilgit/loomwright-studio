@@ -3,7 +3,7 @@
 // that a verdict is never made from several projects, that opening it starts nothing, and that what Loomwright has no
 // report for says so.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LoomwrightDoingFeature, LoomwrightDoingFeaturePart, LoomwrightDoingProject, LoomwrightDoingResponse, LoomwrightDoingTotals } from "../../api/contract";
 import { createCommandRegistry } from "../../commands/registry";
 import { fakeBridge, ok } from "../../store/fake-bridge";
@@ -81,11 +81,18 @@ async function open(answer: Parameters<typeof kernel>[0], hash = "#/loomwright/d
 }
 const rowOf = (id: string): HTMLElement => screen.getAllByTestId("doing-feature").find((r) => r.dataset.id === id) as HTMLElement;
 
+// The screen adds the year to a date that isn't this year's, so every test runs with `Date` pinned to one instant near
+// the fixtures. Only `Date` is faked: the real timers that `waitFor` and `findBy*` use keep running.
+const NOW = new Date(2026, 11, 17, 12, 0);
+
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
   window.location.hash = "";
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   window.location.hash = "";
 });
 
