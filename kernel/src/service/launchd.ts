@@ -1017,16 +1017,17 @@ function restoreAfterFailedLoad(r: Resolved, dataDir: string, previous: Previous
   } catch (err) {
     return `; restoring the previous agent failed too: ${firstLine(err)}`;
   }
-  if (!previous.loaded) return `; restored the previous ${path} (not loaded, as before)`;
   let database: string | undefined;
   try {
-    if (isLoaded(r)) return `; restored the previous ${path}; the previous kernel is still loaded`;
-    // The new kernel never started, but one from an interrupted install may have changed the database.
+    if (isLoaded(r)) return `; restored the previous ${path}; ${previous.loaded ? "the previous kernel is still loaded" : "a kernel is loaded, so the database stays as it is"}`;
+    // The new kernel never started, but one from an interrupted install may have changed the database. Also when no kernel
+    // ran before: the previous one must be able to open it whenever it is loaded next.
     database = restoreStore(dataDir, dirname(previous.appDir));
-    bootstrap(r, path);
+    if (previous.loaded) bootstrap(r, path);
   } catch (err) {
-    return `; restored the previous ${path}, but loading it failed: ${firstLine(err)}`;
+    return `; restored the previous ${path}, but ${previous.loaded ? "loading it" : "putting its database back"} failed: ${firstLine(err)}`;
   }
+  if (!previous.loaded) return `; restored the previous ${path} (not loaded, as before)${database === undefined ? "" : `; ${database}`}`;
   return `; restored the previous agent (${path}) and loaded it again (not checked: run studio status)${database === undefined ? "" : `; ${database}`}`;
 }
 
