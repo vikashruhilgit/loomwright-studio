@@ -73,9 +73,9 @@ describe("depth instead of outlines", () => {
     expect(app).toMatch(/@media \(prefers-contrast: more\) \{\s*:root:root:root \{[^}]*--edge: var\(--border\);[^}]*--hairline: var\(--border\);/);
   });
 
-  // A shadow never turns into an edge by itself, in a contrast theme it is not drawn at all. Frame's page comes last (D343).
+  // A shadow never turns into an edge by itself, in a contrast theme it is not drawn at all.
   it("everything raised has an edge to bring back", () => {
-    const sheets = readdirSync(SRC, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".css") && !/^screens.frame.|tokens\.css$/.test(f));
+    const sheets = readdirSync(SRC, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".css") && !f.endsWith("tokens.css"));
     const rules = sheets.flatMap((file) => {
       const css = readFileSync(join(SRC, file), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
       return [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ file, selector: (m[1] ?? "").trim().replace(/\s+/g, " "), body: m[2] ?? "" }));
