@@ -18,7 +18,7 @@ export const SHARED_DIR = "Everything else";
 export const FIRST_LISTING_VERSION = "0.5.0";
 /** The form of its answers this file knows. */
 export const ANSWER_FORMAT = 1;
-const TIMEOUT_MS = 15_000;
+export const TIMEOUT_MS = 15_000;
 const MAX_ANSWER_BYTES = 4 * 1024 * 1024;
 
 /** Whether Frame could be asked what it made. `old`: an installed Frame from before it could answer. `failed`: it was asked, and `reason` says what went wrong. */

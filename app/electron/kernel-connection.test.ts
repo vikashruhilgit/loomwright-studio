@@ -4,7 +4,7 @@
 // failed or timed-out call, the feed. It also pins the CLI's order (api.json,
 // the pid check, then the token) and that it connects only to 127.0.0.1.
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { readFileSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -530,11 +530,21 @@ describe("the per-call deadline", () => {
     expect(LONG_REQUEST_TIMEOUT_MS).toBeGreaterThan(300_000 + 60_000);
     expect(await conn.request({ method: "GET", path: "/automate/paused-runs/:run_id/discard-plan", params: { run_id: "r1" }, query: { agent: "a", checkout: "/c" } })).toEqual({ ok: true, status: 200, body: { steps: [] } });
     expect(await conn.request({ method: "POST", path: "/loomwright/workspaces/:id/lanes/tell", params: { id: 3 }, body: { parent_run_id: "automate-2026-12-09-005520", lane: "L19", note: "n" } })).toEqual({ ok: true, status: 200, body: { steps: [] } });
-    expect(LONG_REQUEST_ROUTES).toEqual(new Set(["POST /stop-all", "GET /automate/paused-runs/:run_id/discard-plan", "POST /automate/paused-runs/:run_id/discard", "POST /automate/paused-runs/:run_id/retire", "POST /automate/paused-runs/:run_id/close", "POST /loomwright/workspaces/:id/lanes/tell", "POST /loomwright/workspaces/:id/lanes/stop", "POST /loomwright/workspaces/:id/lanes/continue", "POST /loomwright/workspaces/:id/lanes/guard-off-relaunch", "POST /loomwright/workspaces/:id/lanes/network-retry", "POST /loomwright/setup-review/lines", "POST /loomwright/setup-cards/:id/open", "POST /loomwright/setup-cards/:id/approve", "POST /loomwright/approved-setup/open", "POST /loomwright/approved-setup/turn-off", "POST /connectors/yahoo/connect", "POST /connectors/yahoo/disconnect", "POST /connectors/yahoo/password-deleted", "POST /frame/library/delete"]));
+    expect(LONG_REQUEST_ROUTES).toEqual(new Set(["POST /stop-all", "GET /automate/paused-runs/:run_id/discard-plan", "POST /automate/paused-runs/:run_id/discard", "POST /automate/paused-runs/:run_id/retire", "POST /automate/paused-runs/:run_id/close", "POST /loomwright/workspaces/:id/lanes/tell", "POST /loomwright/workspaces/:id/lanes/stop", "POST /loomwright/workspaces/:id/lanes/continue", "POST /loomwright/workspaces/:id/lanes/guard-off-relaunch", "POST /loomwright/workspaces/:id/lanes/network-retry", "POST /loomwright/setup-review/lines", "POST /loomwright/setup-cards/:id/open", "POST /loomwright/setup-cards/:id/approve", "POST /loomwright/approved-setup/open", "POST /loomwright/approved-setup/turn-off", "POST /connectors/yahoo/connect", "POST /connectors/yahoo/disconnect", "POST /connectors/yahoo/password-deleted", "POST /frame/library/delete", "PUT /frame/library/place"]));
     // D116: above the kernel's 180 s lane-launch timeout for a note (plus its lane-state reads).
     expect(LONG_REQUEST_TIMEOUT_MS).toBeGreaterThan(180_000 + 60_000);
     // Above the kernel's own worst case for a Discard: a plan (janitor 120 s, ls-remote 30 s, git reads), act and a re-read (120 s each), the deletes.
     expect(LONG_REQUEST_TIMEOUT_MS).toBeGreaterThan(120_000 * 3 + 30_000 * 2 + 10_000 * 6);
+  });
+
+  it("a delete in Frame's Library (D342) is over well before the app gives up, by the kernel's own limits", () => {
+    const kernel = (file: string, limit: RegExp): number => Number(limit.exec(readFileSync(join(import.meta.dirname, "../../kernel/src/gui", file), "utf8"))?.[1]?.replaceAll("_", ""));
+    const startUntil = kernel("frame-trash.ts", /export const START_UNTIL_MS = ([\d_]+);/);
+    const ask = kernel("frame-ask.ts", /export const TIMEOUT_MS = ([\d_]+);/);
+    const count = kernel("frame-sizes.ts", /COUNT_LIMITS: CountLimits = Object\.freeze\(\{ files: [\d_]+, ms: ([\d_]+) \}\)/);
+    // The last thing begun can still need one answer and one count. The app waits half as long again, for a slow computer.
+    expect(LONG_REQUEST_TIMEOUT_MS).toBeGreaterThan((startUntil + ask + count) * 1.5);
+    expect(LONG_REQUEST_ROUTES.has("POST /frame/library/delete")).toBe(true);
   });
 
   it("the lane reads get the slow-read deadline (measured 7 s to 48 s under load); other reads keep the short one", async () => {

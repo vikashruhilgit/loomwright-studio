@@ -10,7 +10,8 @@ import type { Selecting } from "./useSelecting";
 /** How many things the kernel takes in one request. */
 const AT_ONCE = 200;
 const CHECK = "See what the Library says before you try again.";
-const MOVE = { action: "Move it", request: "PUT /frame/library/place", undone: "it is where it was", check: CHECK };
+const MOVE = { action: "Move it", request: "PUT /frame/library/place", undone: "nothing was moved", check: CHECK };
+const MOVE_REST = { ...MOVE, undone: "the rest wasn’t moved" };
 const DELETE = { action: "Delete it", request: "POST /frame/library/delete", undone: "nothing was deleted", check: "See what the Library and the Trash hold before you try again." };
 const DELETE_REST = { ...DELETE, undone: "the rest wasn’t deleted" };
 
@@ -51,7 +52,7 @@ export function useTogether(api: StudioBridge, selecting: Selecting, reload: () 
     while (rest.length > 0) {
       const reply = await send<FramePlaceResponse | FrameDeleteResponse>(api, request(rest.slice(0, AT_ONCE)));
       if (reply.kind !== "ok") {
-        const { text, report } = replyFailed(reply, did === "moved" ? MOVE : rest === items ? DELETE : DELETE_REST);
+        const { text, report } = replyFailed(reply, did === "moved" ? (rest === items ? MOVE : MOVE_REST) : rest === items ? DELETE : DELETE_REST);
         setProblem({ text: asSentence(text.replace(/\.$/, "")), report });
         break;
       }

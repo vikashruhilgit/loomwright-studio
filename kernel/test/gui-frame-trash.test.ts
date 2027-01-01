@@ -6,9 +6,11 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { VOICE_CARDS } from "../src/approvals/voice.js";
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse } from "../src/features/index.js";
-import { SHARED_DIR } from "../src/gui/frame-ask.js";
+import { SHARED_DIR, TIMEOUT_MS } from "../src/gui/frame-ask.js";
 import { createFrameLibraryRoutes } from "../src/gui/frame-library.js";
 import type { FrameItem, FrameLibraryView } from "../src/gui/frame-library.js";
+import { COUNT_LIMITS } from "../src/gui/frame-sizes.js";
+import { START_UNTIL_MS } from "../src/gui/frame-trash.js";
 import { NO_REF, appendEvent } from "../src/loop/internal.js";
 import { events, loopEnv } from "./loop-helpers.js";
 import type { LoopEnv } from "./loop-helpers.js";
@@ -217,6 +219,48 @@ describe("a delete", () => {
     expect(r.body).toEqual({ deleted: ["made:photo:cat", "made:photo:boat"], failed: [{ item: MUG, error: "not_moved", message: "your computer didn't let Studio move it to the Trash" }] });
     expect(existsSync(at(SHARED_DIR, "frame-work", "mug", "v1.png"))).toBe(true);
     expect(told().slice(0, 2)).toEqual(["frame_trash_started", "frame_trash_failed"]);
+  });
+
+  it("with many films and a slow Frame, asks a few at a time, stops in time, and says what was left over", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    try {
+      const films: unknown[] = [];
+      for (let i = 0; i < 200; i++) films.push(shown({ id: `project:${await project(`Film ${i}`)}`, inside: { made: 0, waiting: 0 }, approved: 0, gone: false }));
+      const asked: string[] = [];
+      let now = 0;
+      let most = 0;
+      const answer = { ok: true, text: '{"format":1,"ok":true,"projects":[]}', reason: "" };
+      // Each answer comes at the last moment before Studio would give up on it.
+      const runner = (_program: string, _args: readonly string[], cwd: string) =>
+        new Promise<typeof answer>((done) => {
+          asked.push(cwd);
+          most = Math.max(most, ++now);
+          setTimeout(() => {
+            now -= 1;
+            done(answer);
+          }, TIMEOUT_MS);
+        });
+      routes = createFrameLibraryRoutes({ home, runner });
+      const began = performance.now();
+      let over: number | undefined;
+      const going = remove(films).then((r) => {
+        over = performance.now() - began;
+        return r;
+      });
+      await vi.advanceTimersByTimeAsync(201 * TIMEOUT_MS);
+      const { deleted, failed } = (await going).body as { deleted: string[]; failed: { item: string; error: string; message: string }[] };
+      expect(over).toBeLessThanOrEqual(START_UNTIL_MS + TIMEOUT_MS + COUNT_LIMITS.ms);
+      expect(most).toBe(4);
+      expect(new Set(asked).size).toBe(asked.length);
+      expect(deleted).toHaveLength((START_UNTIL_MS / TIMEOUT_MS) * 4);
+      expect([deleted.length + failed.length, trash().length, asked.length]).toEqual([200, deleted.length, deleted.length]);
+      expect(new Set(failed.map((f) => `${f.error}: ${f.message}`))).toEqual(new Set(["no_time: there was no time left for it. Delete it again"]));
+      // What was left over is as it was, so the next press goes on with it.
+      expect(env.store.prepare("SELECT COUNT(*) AS n FROM frame_projects").get()).toEqual({ n: failed.length });
+      expect(told().filter((k) => k === "frame_trash_started")).toHaveLength(deleted.length);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("puts back what another program had put in its place in that instant", async () => {

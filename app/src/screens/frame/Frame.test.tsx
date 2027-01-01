@@ -211,7 +211,7 @@ describe("the Library", () => {
     const fake = openLibrary(() => shelf());
     fake.route("PUT /frame/library/place", () => said(404, "item_not_found"));
     fireEvent.change(await screen.findByLabelText("Folder for cat"), { target: { value: "1" } });
-    expect((await screen.findByTestId("frame-library-problem")).textContent).toContain("where it was");
+    expect((await screen.findByTestId("frame-library-problem")).textContent).toContain("Nothing was moved");
   });
 
   it("makes, renames and removes a folder, and says what removing does before it does it", async () => {

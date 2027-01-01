@@ -204,6 +204,41 @@ describe("deleting", () => {
     expect(chosen()).toEqual(["cat"]);
   });
 
+  it("never says that nothing was deleted or moved when the answer is lost, and shows what is really there", async () => {
+    let items = shelf().items;
+    const fake = await open(() => shelf({ items }));
+    const lost = (reason: string) => ({ ok: false, status: 0, connection: { state: "unreachable", reason } }) as never;
+    fake.route("POST /frame/library/delete", () => {
+      items = items.filter((i) => i.id !== CAT.id);
+      return lost("timeout");
+    });
+    for (const name of ["cat", "mug"]) fireEvent.click(check(name));
+    ask();
+    fireEvent.click(screen.getByRole("button", { name: "Move to Trash" }));
+    await screen.findByTestId("frame-together-problem");
+    const said = () => screen.getByTestId("frame-together-problem").textContent;
+    expect(said()).toContain("The kernel took too long to answer, so Studio can't tell if that worked. See what the Library and the Trash hold before you try again.");
+    await waitFor(() => expect(screen.queryByRole("checkbox", { name: "Select cat" })).toBeNull());
+    expect(chosen()).toEqual(["mug"]);
+    fake.route("PUT /frame/library/place", () => lost("connection_dropped"));
+    fireEvent.click(bar().getByRole("button", { name: "Move to" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Shop" }));
+    await waitFor(() => expect(said()).toContain("The connection to the kernel broke off, so Studio can't tell if that worked."));
+    expect(said()).not.toMatch(/nothing was|where it was/i);
+  });
+
+  it("says that the rest wasn't moved when an earlier part was", async () => {
+    const many = Array.from({ length: 250 }, (_, i) => item(`made:photo:p${i}`, "still", `p${i}`));
+    const fake = await open(() => shelf({ items: [BOAT, ...many] }));
+    let asked = 0;
+    fake.route("PUT /frame/library/place", () => (++asked === 1 ? ok({ moved: [], failed: [] }) : ({ ok: false, status: 404, body: { error: "folder_not_found", message: "that folder isn't there any more" } } as never)));
+    fireEvent.keyDown(document.body, { key: "a", metaKey: true });
+    fireEvent.click(bar().getByRole("button", { name: "Move to" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Shop" }));
+    expect((await screen.findByTestId("frame-together-problem")).textContent).toContain("The rest wasn’t moved");
+    expect(chosen()).toHaveLength(51);
+  });
+
   it("asks nothing where there is no Trash, and says why; a missing film can still go", async () => {
     await open(() => shelf({ no_trash: "Studio can't find this computer's Trash", items: [BOAT, item("project:8", "film", "Lost", { who: null, gone: true, size: null })] }));
     fireEvent.click(check("boat"));

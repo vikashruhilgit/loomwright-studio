@@ -30,6 +30,14 @@ import { THING_NAME } from "./frame-thing.js";
 export const MOST_AT_ONCE = 200;
 /** A thing the AI has to go on with, whose files changed this lately, is being made now. Left longer, it can be deleted. */
 export const STILL_BEING_MADE_MS = 30 * 60_000;
+/**
+ * A delete starts on no further thing after this. What it began can still take one answer of Frame's (`TIMEOUT_MS`) and
+ * one count (`COUNT_LIMITS.ms`), which together stay well inside the app's limit for this request
+ * (`LONG_REQUEST_TIMEOUT_MS` in `app/electron/kernel-connection.ts`), so the app hears what became of each thing.
+ */
+export const START_UNTIL_MS = 300_000;
+/** How many things are looked up at a time. The move itself waits for nothing, so moves never mix. */
+const AT_ONCE = 4;
 
 /** One thing that wasn't done, and why, in words for the owner. */
 export interface FrameFailed {
@@ -88,6 +96,7 @@ class Refusal extends Error {
 const NOT_THERE = new Refusal("item_not_found", "it isn't there any more");
 const CHANGED = new Refusal("changed", "it changed since you were asked. Look at it again first");
 const LINKED = new Refusal("linked", "its folder, or one on the way to it, is a link");
+const NO_TIME = new Refusal("no_time", "there was no time left for it. Delete it again");
 const STOPPED = new Refusal("kill_switch_engaged", "everything is stopped: nothing is deleted until you resume");
 
 /** The things an approval was given for since they were last deleted. */
@@ -329,18 +338,26 @@ export function createFrameTrash(deps: FrameAskDeps, desk: FrameTrashDesk) {
       return known;
     };
     const approved = approvedItems(req.store);
-    const deleted: string[] = [];
-    const failed: FrameFailed[] = [];
-    for (const shown of items) {
-      try {
-        await remove(req, shown, await targetOf(req.store, shown.item, listed, approved));
-        deleted.push(shown.item);
-      } catch (err) {
-        const known = err instanceof Refusal ? err : new Refusal("failed", "something went wrong inside Studio");
-        failed.push({ item: shown.item, error: known.code, message: known.message });
+    const until = performance.now() + START_UNTIL_MS;
+    const whyNot = new Map<string, Refusal>();
+    const queue = [...items];
+    // Each folder is asked about right before its things go, so no answer gets old while it waits for its turn.
+    const next = async (): Promise<void> => {
+      for (let shown = queue.shift(); shown !== undefined; shown = queue.shift()) {
+        try {
+          if (performance.now() >= until) throw NO_TIME;
+          await remove(req, shown, await targetOf(req.store, shown.item, listed, approved));
+        } catch (err) {
+          whyNot.set(shown.item, err instanceof Refusal ? err : new Refusal("failed", "something went wrong inside Studio"));
+        }
       }
-    }
-    return { status: 200, body: { deleted, failed } };
+    };
+    await Promise.all(Array.from({ length: AT_ONCE }, next));
+    const failed = items.flatMap(({ item }): FrameFailed[] => {
+      const why = whyNot.get(item);
+      return why === undefined ? [] : [{ item, error: why.code, message: why.message }];
+    });
+    return { status: 200, body: { deleted: items.map((i) => i.item).filter((item) => !whyNot.has(item)), failed } };
   };
 
   return { noTrash, settle, bringBack, routes: Object.freeze([{ method: "POST", path: "/frame/library/delete", handler }] satisfies ContributedRoute[]) };
