@@ -243,6 +243,11 @@ const LET_GO_MS = 40;
 let gaveUp: (() => void) | undefined;
 const never = (): Promise<never> => new Promise(() => undefined);
 const later = (): Promise<void> => new Promise((done) => setTimeout(done, 3 * LET_GO_MS));
+/** Starts a new `told` for one browser. Any other browser keeps writing to its own, also when a timer of its comes late. */
+const toldTo = (): ((state: unknown) => void) => {
+  const mine: unknown[] = (told = []);
+  return (state) => void mine.push(state);
+};
 beforeEach(() => {
   vi.restoreAllMocks();
   gaveUp = undefined;
@@ -258,7 +263,7 @@ beforeEach(() => {
   told = [];
   names = {};
   left = [];
-  browser = createOwnerBrowser({ window: () => own as unknown as StudioWindow, tell: (state) => void told.push(state), menu: () => undefined, search: () => "ecosia", outside: toOutside, findBox, letGoMs: LET_GO_MS, gaveUp: () => gaveUp?.(), leave: (how) => void left.push(how), platform: "darwin", lookup: async (host) => [{ address: names[host] ?? "1.1.1.1", family: 4 }] });
+  browser = createOwnerBrowser({ window: () => own as unknown as StudioWindow, tell: toldTo(), menu: () => undefined, search: () => "ecosia", outside: toOutside, findBox, letGoMs: LET_GO_MS, gaveUp: () => gaveUp?.(), leave: (how) => void left.push(how), platform: "darwin", lookup: async (host) => [{ address: names[host] ?? "1.1.1.1", family: 4 }] });
   browser.attend(window as unknown as StudioWindow);
 });
 
@@ -1584,7 +1589,7 @@ describe("the two stores", () => {
       letGoMs: LET_GO_MS,
       gaveUp: () => gaveUp?.(),
       window: () => own as unknown as StudioWindow,
-      tell: (state) => void told.push(state),
+      tell: toldTo(),
       menu: () => undefined,
       outside: toOutside,
       search: () => "ecosia",
@@ -3459,7 +3464,7 @@ describe("pages of this computer (D329)", () => {
   let own: ReadonlySet<number> | undefined;
   beforeEach(() => {
     own = new Set([4317]);
-    browser = createOwnerBrowser({ letGoMs: LET_GO_MS, window: () => window as unknown as StudioWindow, tell: (state) => void told.push(state), menu: () => undefined, search: () => "ecosia", outside: toOutside, findBox, leave: () => undefined, lookup: async (host) => [{ address: names[host] ?? "93.184.216.34", family: 4 }], studiosPorts: async () => own });
+    browser = createOwnerBrowser({ letGoMs: LET_GO_MS, window: () => window as unknown as StudioWindow, tell: toldTo(), menu: () => undefined, search: () => "ecosia", outside: toOutside, findBox, leave: () => undefined, lookup: async (host) => [{ address: names[host] ?? "93.184.216.34", family: 4 }], studiosPorts: async () => own });
     browser.attend(window as unknown as StudioWindow);
   });
   const type = async (words: string, id = browser.state().open): Promise<void> => {
@@ -3757,7 +3762,7 @@ describe("noticing a sign-in", () => {
   let may: ReturnType<typeof vi.fn<(address: string) => Promise<boolean>>>;
   const make = (asks: boolean, reads = false, local = false): void => {
     const own = window;
-    browser = createOwnerBrowser({ window: () => own as unknown as StudioWindow, tell: (state) => void told.push(state), menu: () => undefined, search: () => "ecosia", outside: toOutside, leave: () => undefined, platform: "darwin", lookup: async () => [{ address: "1.1.1.1", family: 4 }], storeFor: (address) => (address.startsWith("https://kept.example/") ? "kept" : "own"), ...(asks ? { mayAsk: may } : {}), ...(reads ? { mayRead: async () => true } : {}), ...(local ? { studiosPorts: async () => new Set<number>() } : {}) });
+    browser = createOwnerBrowser({ window: () => own as unknown as StudioWindow, tell: toldTo(), menu: () => undefined, search: () => "ecosia", outside: toOutside, leave: () => undefined, platform: "darwin", lookup: async () => [{ address: "1.1.1.1", family: 4 }], storeFor: (address) => (address.startsWith("https://kept.example/") ? "kept" : "own"), ...(asks ? { mayAsk: may } : {}), ...(reads ? { mayRead: async () => true } : {}), ...(local ? { studiosPorts: async () => new Set<number>() } : {}) });
   };
   beforeEach(() => {
     may = vi.fn(async () => true);
@@ -3906,7 +3911,7 @@ describe("filling in a saved login (D333)", () => {
   };
   const make = (more: object = {}): void => {
     const own = window;
-    browser = createOwnerBrowser({ window: () => own as unknown as StudioWindow, tell: (state) => void told.push(state), menu: () => undefined, search: () => "ecosia", outside: toOutside, leave: () => undefined, platform: "darwin", lookup: async () => [{ address: "1.1.1.1", family: 4 }], storeFor: (address) => (address.startsWith("https://kept.example/") ? "kept" : "own"), studiosPorts: async () => new Set<number>(), hasLogin: (address) => has(address), ...more });
+    browser = createOwnerBrowser({ window: () => own as unknown as StudioWindow, tell: toldTo(), menu: () => undefined, search: () => "ecosia", outside: toOutside, leave: () => undefined, platform: "darwin", lookup: async () => [{ address: "1.1.1.1", family: 4 }], storeFor: (address) => (address.startsWith("https://kept.example/") ? "kept" : "own"), studiosPorts: async () => new Set<number>(), hasLogin: (address) => has(address), ...more });
   };
   async function at(address: string): Promise<void> {
     const before = electron.made.length;

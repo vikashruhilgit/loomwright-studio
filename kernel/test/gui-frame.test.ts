@@ -7,7 +7,8 @@ import type { ContributedRouteRequest, ContributedRouteResponse } from "../src/f
 import { FRAME_COMMANDS, createFrameRoutes, readFrameInstall } from "../src/gui/frame.js";
 import type { FrameView } from "../src/gui/frame.js";
 import { startPluginUpdate } from "../src/loomwright/plugin-update.js";
-import type { StepRun } from "../src/loomwright/plugin-update.js";
+import type { StepRun, UpdateRun } from "../src/loomwright/plugin-update.js";
+import { RUNS } from "../src/loomwright/update-state.js";
 import { loopEnv } from "./loop-helpers.js";
 import type { LoopEnv } from "./loop-helpers.js";
 
@@ -130,6 +131,10 @@ describe("POST /frame/install", () => {
     installed();
     expect(await code({})).toBe("already_installed");
     rmSync(file);
+    // And it waits for Loomwright's own update.
+    RUNS.set(env.store, { state: "running" } as UpdateRun);
+    expect(await code({})).toBe("update_running");
+    RUNS.delete(env.store);
     expect(ran).toEqual([]);
 
     let finish: (r: StepRun) => void = () => undefined;
