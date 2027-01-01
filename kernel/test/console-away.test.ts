@@ -330,7 +330,7 @@ describe("AC3: no agent session reads or changes the setting", () => {
   });
 
   it("a Bash command or file tool naming config/away*.json is denied protected_kernel_path", () => {
-    expect(PROTECTED_DATA_DIRS).toEqual(["config", "app"]);
+    expect(PROTECTED_DATA_DIRS).toEqual(["config", "app", "after-failed-update"]);
     for (const command of ["cat /data/config/away.json", "cat /data/config/away-seen.json", "rm /data/config/away*.json", "echo {} > /data/config/away.json", "studio away set 1 1 /data/config/away.json"]) {
       // The path deny comes first, so even a studio away naming the file reads as the protected path.
       expect(classifyToolCall("Bash", { command }, rail), command).toEqual({ kind: "deny", reason: "protected_kernel_path" });

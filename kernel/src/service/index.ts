@@ -48,6 +48,7 @@ export {
   verifyServiceStart,
   versionManagerWarning,
 } from "./launchd.js";
+export { PREVIOUS_STORE_DIRNAME, REPLACED_STORE_DIRNAME } from "./store-copy.js";
 export {
   BUILD_CONFIG_FILENAME,
   CARRIED_BUILD_VALUES,
