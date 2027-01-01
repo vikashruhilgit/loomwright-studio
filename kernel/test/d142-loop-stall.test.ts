@@ -67,12 +67,12 @@ describe("D142: migration 42 indexes events by kind", () => {
     expect(v41.prepare("SELECT count(*) FROM sqlite_master WHERE name = 'events_by_kind_id'").pluck().get()).toBe(0);
     v41.close();
     const store = env.restart();
-    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([65, "yahoo_drafts"]);
+    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([66, "frame_library"]);
     expect(store.prepare(ROWS).all()).toEqual(before);
     expect(store.prepare("SELECT count(*) FROM sqlite_master WHERE name = 'events_by_kind_id'").pluck().get()).toBe(1);
     store.prepare("DELETE FROM schema_migrations WHERE version >= 42").run();
     const rerun = env.restart();
-    expect(rerun.appliedMigrations().map((m) => m.version).at(-1)).toBe(65);
+    expect(rerun.appliedMigrations().map((m) => m.version).at(-1)).toBe(66);
     expect(rerun.prepare(ROWS).all()).toEqual(before);
   });
 });

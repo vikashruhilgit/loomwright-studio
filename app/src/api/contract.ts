@@ -257,6 +257,13 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "GET", path: "/automations/history/:id", origin: "d326" },
   { method: "GET", path: "/frame", origin: "d338" },
   { method: "POST", path: "/frame/install", origin: "d338" },
+  { method: "GET", path: "/frame/library", origin: "d339" },
+  { method: "POST", path: "/frame/library/folders", origin: "d339" },
+  { method: "PUT", path: "/frame/library/folders/:id", origin: "d339" },
+  { method: "DELETE", path: "/frame/library/folders/:id", origin: "d339" },
+  { method: "PUT", path: "/frame/library/place", origin: "d339" },
+  { method: "POST", path: "/frame/projects", origin: "d339" },
+  { method: "PUT", path: "/frame/projects/:id", origin: "d339" },
   { method: "GET", path: "/triggers/:id/fires", origin: "p7-item-05" },
   { method: "GET", path: "/memory", origin: "p7-item-06" },
   { method: "GET", path: "/memory/file", origin: "p7-item-06" },
@@ -1211,6 +1218,58 @@ export interface FrameResponse {
   /** What Install Frame runs, in order. */
   readonly commands: readonly string[];
   readonly run: FrameInstallRun | null;
+}
+
+// ---- Frame's Library (D339): GET /frame/library, and the owner's folders and named projects ----------------------
+
+export interface FrameFolder {
+  readonly id: number;
+  readonly name: string;
+}
+
+/** `unknown`: the thing is broken, so Frame can't tell. */
+export type FrameItemKind = "still" | "moving" | "film" | "series" | "unknown";
+
+export interface FrameItem {
+  /** `project:<id>`, or the kernel's own id for a thing outside any film or series. */
+  readonly id: string;
+  readonly kind: FrameItemKind;
+  readonly name: string;
+  /** The Library folder it is in. */
+  readonly folder: number | null;
+  readonly at: IsoTime | null;
+  /** Who acts next: the AI (`working`), the owner (`waiting`) or nobody. Null for a film or series. */
+  readonly who: "working" | "waiting" | "done" | "broken" | null;
+  /** What was made in a film or series. Null: Frame couldn't be asked. */
+  readonly inside: { readonly made: number; readonly waiting: number } | null;
+  /** Its folder on disk isn't there any more. */
+  readonly gone: boolean;
+}
+
+export interface FrameLibraryResponse {
+  readonly folders: readonly FrameFolder[];
+  readonly items: readonly FrameItem[];
+  /** Whether Frame could be asked what it made. `old`: it is from before it could answer. `failed`: `reason` says what went wrong. */
+  readonly made: { readonly state: "ok" | "missing" | "off" | "unreadable" | "old" | "failed"; readonly version: string | null; readonly reason: string | null };
+}
+
+export interface FrameNameBody {
+  readonly name: string;
+}
+
+/** Puts one thing in a folder, or in none. */
+export interface FramePlaceBody {
+  readonly item: string;
+  readonly folder: number | null;
+}
+
+export interface FrameProjectBody {
+  readonly kind: "film" | "series";
+  readonly name: string;
+}
+
+export interface FrameProject extends FrameProjectBody {
+  readonly id: number;
 }
 
 // ---- Automations (D326): GET /automations/starts, POST /automations/drafts, GET /automations/history[/:id] ------
@@ -3272,6 +3331,13 @@ export interface ContractRouteMap {
   "GET /automations/history/:id": Route<NoQuery, undefined, AutomationHistoryRowResponse>;
   "GET /frame": Route<NoQuery, undefined, FrameResponse>;
   "POST /frame/install": Route<NoQuery, undefined, FrameResponse>;
+  "GET /frame/library": Route<NoQuery, undefined, FrameLibraryResponse>;
+  "POST /frame/library/folders": Route<NoQuery, FrameNameBody, FrameFolder>;
+  "PUT /frame/library/folders/:id": Route<NoQuery, FrameNameBody, FrameFolder>;
+  "DELETE /frame/library/folders/:id": Route<NoQuery, undefined, FrameFolder>;
+  "PUT /frame/library/place": Route<NoQuery, FramePlaceBody, FramePlaceBody>;
+  "POST /frame/projects": Route<NoQuery, FrameProjectBody, FrameProject>;
+  "PUT /frame/projects/:id": Route<NoQuery, FrameNameBody, FrameProject>;
   "GET /playbooks/:id/runs": Route<PlaybookRunsQuery, undefined, PlaybookRunsResponse>;
   "GET /playbooks/:id/versions": Route<NoQuery, undefined, PlaybookVersionsResponse>;
   "GET /schedule": Route<ScheduleQuery, undefined, ScheduleResponse>;

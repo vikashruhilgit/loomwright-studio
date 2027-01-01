@@ -96,7 +96,7 @@ describe("migration 25: playbooks.target_repo (AC1)", () => {
     expect(migrations.at(-39)).toBe(loomwrightCockpit);
     expect(migrations.at(-38)).toBe(loomwrightModeReset);
     expect([playbookTargetRepo.version, playbookTargetRepo.name]).toEqual([25, "playbook_target_repo"]);
-    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([65, "yahoo_drafts"]);
+    expect(store.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([66, "frame_library"]);
     const cols = columnsOf(store);
     expect(cols.at(-4)).toBe("target_repo"); // migration 29 adds archived_at after it, migration 37 the pr_claim pair
     expect(cols).not.toContain("target_repo_set_by");
@@ -122,7 +122,7 @@ describe("migration 25: playbooks.target_repo (AC1)", () => {
     db.exec("DELETE FROM schema_migrations WHERE version >= 25");
     db.close();
     const rerun = new Store({ dataDir: dir });
-    expect(rerun.appliedMigrations().map((m) => m.version).at(-1)).toBe(65);
+    expect(rerun.appliedMigrations().map((m) => m.version).at(-1)).toBe(66);
     expect(columnsOf(rerun).filter((c) => c === "target_repo")).toEqual(["target_repo"]);
     expect(rerun.prepare("SELECT slug, target_repo FROM playbooks").all()).toEqual([{ slug: "review", target_repo: null }]);
     rerun.close();

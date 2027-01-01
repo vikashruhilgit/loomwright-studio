@@ -113,7 +113,7 @@ describe("D145: migration 43 indexes the automate-run steps by session", () => {
     expect(store.prepare(ROWS).all()).toEqual(before);
     store.prepare("DELETE FROM schema_migrations WHERE version >= 43").run();
     const rerun = env.restart();
-    expect(rerun.appliedMigrations().map((m) => m.version).at(-1)).toBe(65);
+    expect(rerun.appliedMigrations().map((m) => m.version).at(-1)).toBe(66);
     expect(rerun.prepare(ROWS).all()).toEqual(before);
   });
 });

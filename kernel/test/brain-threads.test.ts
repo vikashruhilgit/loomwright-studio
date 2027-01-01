@@ -278,7 +278,7 @@ describe("migration 22: thread_continuity", () => {
     db.prepare("ALTER TABLE brain_message_threads DROP COLUMN replay_queue_id").run();
     db.close();
     const rerun = openStore();
-    expect(rerun.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([65, "yahoo_drafts"]);
+    expect(rerun.appliedMigrations().map((m) => [m.version, m.name]).at(-1)).toEqual([66, "frame_library"]);
     expect(cols(rerun, "brain_message_threads")).toContain("replay_queue_id");
   });
 });
