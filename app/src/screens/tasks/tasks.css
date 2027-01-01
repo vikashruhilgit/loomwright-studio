@@ -732,6 +732,7 @@
   font-size: var(--type-caption-size);
   white-space: nowrap;
   cursor: pointer;
+  box-shadow: var(--shadow-key);
 }
 /* What the board knows of the Loomwright runs (D196): a line of its own, only while there is something to say. */
 .tasks-runs-line {

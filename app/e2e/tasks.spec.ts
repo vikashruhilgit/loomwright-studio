@@ -1420,8 +1420,8 @@ test("in the narrowest window nothing on a card reaches past its edge: a state w
 //
 // The field in the built app: typing narrows the board, a click opens the short list of what the board holds, a pick
 // stands in the field as a tag, Esc clears, ⌘F comes back, and nothing matching shows the no-match state. A column with
-// no card is a heading beside the field; a press on a heading shows only that column. Controls show their edge at rest
-// (3:1 against the page, WCAG 1.4.11) with their text at 4.5:1, in both themes, and nothing is cut at the narrowest
+// no card is a heading beside the field; a press on a heading shows only that column. The field shows its line at rest
+// (3:1 against the page, WCAG 1.4.11), a button its shadow (D343), with their text at 4.5:1, in both themes, and nothing is cut at the narrowest
 // window. Screenshots go to the committed `docs/evidence/tasks-search/` with `TASKS_SEARCH_EVIDENCE=1`, else to the
 // per-test output dir.
 
@@ -1629,6 +1629,14 @@ test("D126: the field and its list show their edge at rest (3:1) and their text 
   const words = ".tasks-col-label:not(:has(button)), .tasks-head-press, .tasks-col-head .badge, .tasks-failed, .tasks-tag, .tasks-subtitle";
   await searchField(page).click();
   await check("list", ".tasks-find .field", ".tasks-pick, .tasks-pick-count, .tasks-picks-head");
+  // D343 amends D126: a button stands out by its fill and its shadow (its words are in `words`), and has a 3:1 edge when the computer asks for more contrast.
+  for (const theme of THEMES) {
+    await setTheme(page, theme);
+    expect(await page.getByTestId("tasks-failed").evaluate((el) => getComputedStyle(el).boxShadow), `${theme}: the failed button is raised`).not.toBe("none");
+    await page.emulateMedia({ contrast: "more" });
+    expect((await edgeRows(page, ".tasks-failed")).map((r) => r.ratio >= 3), `${theme}: its edge with more contrast`).toEqual([true]);
+    await page.emulateMedia({ contrast: null });
+  }
   await page.getByRole("option", { name: "Sessions 4" }).click();
   await blur(page);
   await page.mouse.move(0, 0);
