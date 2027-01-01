@@ -650,6 +650,11 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     const g = reader(p);
     return `New work was resumed${withText(g("by"), " by ")}${paren(g("via"))}.`;
   },
+  frame_install_started: () => "You pressed Install Frame.",
+  frame_install_ended: (p) => {
+    const g = reader(p);
+    return g("state") === "installed" ? "Frame was installed." : `Frame wasn't installed${withText(g("message"), ": ")}.`;
+  },
   plugin_update_started: (p) => {
     const g = reader(p);
     const who = g("by") === "unattended" ? "on its own (unattended updates are on)" : g("by") === "hold" ? "by you, once nothing was running (Update when ready)" : "by you";

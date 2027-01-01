@@ -34,7 +34,7 @@ export type RouteOrigin =
   | "phase-1"
   | "d267"
   | "d326"
-  | "d286" | "d287" | "d292" | "d294" | "d304" | "d313" | "d317" | "d319" | "d320" | "d327" | "d334"
+  | "d286" | "d287" | "d292" | "d294" | "d304" | "d313" | "d317" | "d319" | "d320" | "d327" | "d334" | "d338"
   | "brain"
   | "notifications"
   | "approvals"
@@ -255,6 +255,8 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "POST", path: "/automations/drafts", origin: "d326" },
   { method: "GET", path: "/automations/history", origin: "d326" },
   { method: "GET", path: "/automations/history/:id", origin: "d326" },
+  { method: "GET", path: "/frame", origin: "d338" },
+  { method: "POST", path: "/frame/install", origin: "d338" },
   { method: "GET", path: "/triggers/:id/fires", origin: "p7-item-05" },
   { method: "GET", path: "/memory", origin: "p7-item-06" },
   { method: "GET", path: "/memory/file", origin: "p7-item-06" },
@@ -1190,6 +1192,25 @@ export interface TriggerWatch {
   readonly failed: boolean;
   /** When it last started the playbook. */
   readonly started_at: IsoTime | null;
+}
+
+// ---- Frame (D338): GET /frame, POST /frame/install ---------------------------------------------------------------
+
+/** The install the owner pressed: the one running, or the last since the kernel started. */
+export interface FrameInstallRun {
+  readonly state: "running" | "installed" | "failed";
+  readonly started_at: IsoTime;
+  readonly finished_at: IsoTime | null;
+  readonly steps: readonly { readonly command: string; readonly exit: number | null; readonly output: string }[];
+  readonly message: string | null;
+}
+
+export interface FrameResponse {
+  /** `off`: installed, and switched off in Claude's plugin settings. `unreadable`: nobody can tell; `reason` says why. */
+  readonly install: { readonly state: "installed" | "missing" | "off" | "unreadable"; readonly version: string | null; readonly reason: string | null };
+  /** What Install Frame runs, in order. */
+  readonly commands: readonly string[];
+  readonly run: FrameInstallRun | null;
 }
 
 // ---- Automations (D326): GET /automations/starts, POST /automations/drafts, GET /automations/history[/:id] ------
@@ -3249,6 +3270,8 @@ export interface ContractRouteMap {
   "POST /automations/drafts": Route<NoQuery, AutomationDraftBody, AutomationDraftResponse>;
   "GET /automations/history": Route<AutomationHistoryQuery, undefined, AutomationHistoryResponse>;
   "GET /automations/history/:id": Route<NoQuery, undefined, AutomationHistoryRowResponse>;
+  "GET /frame": Route<NoQuery, undefined, FrameResponse>;
+  "POST /frame/install": Route<NoQuery, undefined, FrameResponse>;
   "GET /playbooks/:id/runs": Route<PlaybookRunsQuery, undefined, PlaybookRunsResponse>;
   "GET /playbooks/:id/versions": Route<NoQuery, undefined, PlaybookVersionsResponse>;
   "GET /schedule": Route<ScheduleQuery, undefined, ScheduleResponse>;

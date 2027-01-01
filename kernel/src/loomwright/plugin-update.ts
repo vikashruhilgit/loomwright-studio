@@ -68,7 +68,7 @@ import type { CockpitStatus } from "./cockpit-contract.js";
 import { readLoomwrightContract } from "./contract.js";
 import { PIN_HASHES, effectsOf, isExactCockpitPin, resolveInstallCockpit } from "./pin-adoption.js";
 import type { CatchUpEffects, PinHashes } from "./pin-adoption.js";
-import { RUNS, isNewerRelease } from "./update-state.js";
+import { OTHER_INSTALLS, RUNS, isNewerRelease } from "./update-state.js";
 import type { UpdateYes, UpdatedLoomwright } from "./update-approval.js";
 import { VERSION_NOTES_DIR, VERSION_NOTE_SOURCE, safeVersionComponent } from "./version-note.js";
 
@@ -588,6 +588,7 @@ export function startPluginUpdate(deps: PluginUpdateDeps, opts: StartOptions = {
   const by = opts.by ?? "owner";
   const current = RUNS.get(deps.store);
   if (current?.state === "running") return { ok: false, error: "update_running", message: "an update of Loomwright is already running" };
+  if (OTHER_INSTALLS.has(deps.store)) return { ok: false, error: "update_running", message: "another plugin is being installed: try again when it is done" };
   // D93: while the owner holds for the update, the hold alone starts it (at its quiet point). Another start (the page's
   // plain Update, the unattended update, a script) would run an update the hold did not record, and the hold's Cancel or
   // lift could then resume runs mid-install. An unreadable hold file is still a hold (it exists).

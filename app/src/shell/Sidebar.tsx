@@ -45,6 +45,8 @@ export const NAV_GLYPHS: Readonly<Record<string, ReactNode>> = {
   ),
   // Not in the mockup (lc-1 adds the screen): a loom's warp and weft, three threads across two.
   loomwright: <path d="M4 7h16M4 12h16M4 17h16M9 3v18M15 3v18" />,
+  // A picture that hangs (D338).
+  frame: <path d="M4 8.500h16v12H4zM12 3.500l-5 5M12 3.500l5 5m-10 8.500 3-3 2.500 2 2-1.500 2.500 2.500" />,
   // One thing starts another (D326).
   automations: <path d="M13 2 4 14h7l-1 8 9-12h-7Z" />,
   memory: (

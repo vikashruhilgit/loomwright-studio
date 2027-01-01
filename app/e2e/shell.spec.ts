@@ -233,7 +233,7 @@ async function screenshots(page: Page, view: (typeof VIEWS)[number], testInfo: T
   await page.emulateMedia({ reducedMotion: "no-preference" });
 }
 
-const NAV_LABELS = ["Chat", "Browser", "Team", "Approvals", "Sessions", "Integrations", "Tasks", "Loomwright", "Automations", "Memory", "Budget & audit", "Settings"] as const;
+const NAV_LABELS = ["Chat", "Browser", "Team", "Approvals", "Sessions", "Integrations", "Tasks", "Loomwright", "Frame", "Automations", "Memory", "Budget & audit", "Settings"] as const;
 
 test("AC3/AC4/AC6/AC7: the sidebar and title bar match the mockup, at rest and with the kernel stopped, in light and dark", async ({}, testInfo) => {
   test.setTimeout(120_000);
@@ -281,7 +281,7 @@ test("AC3/AC4/AC6/AC7: the sidebar and title bar match the mockup, at rest and w
 
   const sidebar = byId(page, "sidebar");
   const nav = sidebar.getByRole("navigation", { name: "Screens" });
-  // AC3/AC6: twelve entries, each named for its label alone, each with a decorative glyph.
+  // AC3/AC6: thirteen entries, each named for its label alone, each with a decorative glyph.
   const entries = nav.getByRole("button");
   await expect(entries).toHaveCount(NAV_LABELS.length);
   for (const [index, label] of NAV_LABELS.entries()) {
