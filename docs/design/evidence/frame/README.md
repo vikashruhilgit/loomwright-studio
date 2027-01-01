@@ -110,7 +110,7 @@ Tried the same day with Frame's own code, 0.5.0 and 0.6.0: an approval went thro
 
 - **Follows:** D9, D31, D32, D191, D199, D225, D243, D336.
 - **Extends:** D62, to installing Frame.
-- **Recorded as** D338, D339 and D340. Showing pictures, and Approve, are D340. The `media-src` rule gets its own decision with the fourth pull request.
+- **Recorded as** D338, D339 and D340. The `media-src` rule gets its own decision with the fourth pull request.
 
 ## Pull requests
 
