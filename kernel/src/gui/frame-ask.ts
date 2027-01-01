@@ -2,7 +2,7 @@
 // in one folder under `~/Frame`, with no credential and a time limit. What was made is never worked out from its files.
 import { execFile } from "node:child_process";
 import { lstatSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { defaultInstalledPluginsPath } from "../loomwright/active-install.js";
 import { updateEnv } from "../loomwright/plugin-update.js";
@@ -29,7 +29,7 @@ export interface FrameMade {
 }
 
 /** `text` is what it printed, also when it failed: Frame says there why it stopped. */
-export type FrameRunner = (program: string, args: readonly string[], cwd: string, env: NodeJS.ProcessEnv) => Promise<{ readonly ok: boolean; readonly text: string; readonly reason: string }>;
+export type FrameRunner = (program: string, args: readonly string[], cwd: string, env: NodeJS.ProcessEnv, timeoutMs?: number) => Promise<{ readonly ok: boolean; readonly text: string; readonly reason: string }>;
 
 export interface FrameAskDeps {
   readonly home?: string;
@@ -41,9 +41,9 @@ export interface FrameAskDeps {
 export const isObject = (v: unknown): v is Readonly<Record<string, unknown>> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** Runs Frame in one folder. Only what it prints on its own output is read. */
-export const runFrame: FrameRunner = (program, args, cwd, env) =>
+export const runFrame: FrameRunner = (program, args, cwd, env, timeoutMs = TIMEOUT_MS) =>
   new Promise((done) => {
-    const child = execFile(program, [...args], { cwd, env, timeout: TIMEOUT_MS, killSignal: "SIGKILL", maxBuffer: MAX_ANSWER_BYTES, encoding: "utf8", shell: false }, (err, stdout) => {
+    const child = execFile(program, [...args], { cwd, env, timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: MAX_ANSWER_BYTES, encoding: "utf8", shell: false }, (err, stdout) => {
       if (err === null) return done({ ok: true, text: stdout, reason: "" });
       const e = err as { readonly code?: unknown; readonly killed?: boolean };
       done({ ok: false, text: stdout, reason: e.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" ? "its answer was too long" : e.killed === true ? "it took too long" : typeof e.code === "number" ? `it stopped with code ${e.code}` : "it could not be started" });
@@ -81,7 +81,8 @@ export interface FrameDesk {
   isThere(dir: string): boolean;
   /** Frame's program, or why it can't be asked. */
   asker(): { readonly program: string; readonly version: string } | FrameMade;
-  run(program: string, dir: string, args: readonly string[]): ReturnType<FrameRunner>;
+  /** `dir` is under `~/Frame`. Null: a question about no folder, asked outside it. */
+  run(program: string, dir: string | null, args: readonly string[], timeoutMs?: number): ReturnType<FrameRunner>;
 }
 
 export function frameDesk(deps: FrameAskDeps = {}): FrameDesk {
@@ -100,9 +101,9 @@ export function frameDesk(deps: FrameAskDeps = {}): FrameDesk {
       if (version === null || program === null || (version !== FIRST_LISTING_VERSION && !isNewerRelease(FIRST_LISTING_VERSION, version))) return { state: "old", version, reason: null };
       return { program, version };
     },
-    run(program, dir, args) {
-      const path = join(root, dir);
-      return (deps.runner ?? runFrame)(program, args, path, { ...updateEnv(deps.env ?? process.env), FRAME_PROJECT: path });
+    run(program, dir, args, timeoutMs) {
+      const path = dir === null ? tmpdir() : join(root, dir);
+      return (deps.runner ?? runFrame)(program, args, path, { ...updateEnv(deps.env ?? process.env), FRAME_PROJECT: path }, timeoutMs);
     },
   };
 }

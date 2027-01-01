@@ -12,7 +12,7 @@ const version = (id: string, extra: Partial<FrameVersion> = {}): FrameVersion =>
   seen: [{ text: "One red mug", unwanted: false, answer: "yes", saw: "a red mug" }, { text: "Writing", unwanted: true, answer: "yes", saw: "" }], ...extra,
 });
 const BLUE = version("v2", { sha: "b".repeat(64), faults: ["One red mug (it is blue)", "Odd: two handles"], seen: [{ text: "One red mug", unwanted: false, answer: "no", saw: "it is blue" }, { text: "Writing", unwanted: true, answer: "yes", saw: "" }] });
-const thing = (extra: Partial<FrameThing> = {}): FrameThing => ({ item: "made:photo:mug", name: "mug", kind: "still", project: null, words: "a red mug", versions: [version("v1"), BLUE], best: "v1", approved: null, finished: null, ...extra });
+const thing = (extra: Partial<FrameThing> = {}): FrameThing => ({ item: "made:photo:mug", name: "mug", kind: "still", project: null, words: "a red mug", versions: [version("v1"), BLUE], best: "v1", approved: null, finished: null, unfinished: false, finish_message: null, making: null, ...extra });
 const item = (id: string, kind: FrameItem["kind"], name: string, extra: Partial<FrameItem> = {}): FrameItem => ({ id, kind, name, folder: null, at: null, who: "done", picture: null, inside: null, gone: false, ...extra });
 const MADE: FrameLibraryResponse["made"] = { state: "ok", version: "0.5.0", reason: null };
 const said = (status: number, error: string) => ({ ok: false, status, body: { error, message: error } }) as never;

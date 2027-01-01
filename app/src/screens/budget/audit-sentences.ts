@@ -656,6 +656,13 @@ export const AUDIT_SENTENCES: Readonly<Record<string, Sentence>> = {
     return g("state") === "installed" ? "Frame was installed." : `Frame wasn't installed${withText(g("message"), ": ")}.`;
   },
   frame_approved: (p) => `You approved version${withText(reader(p)("version"), " ")} of${withText(reader(p)("name"), " ")} in Frame.`,
+  frame_approve_pressed: (p) => `You pressed Approve for version${withText(reader(p)("version"), " ")} of${withText(reader(p)("name"), " ")} in Frame.`,
+  frame_not_approved: (p) => `Frame didn't approve version${withText(reader(p)("version"), " ")} of${withText(reader(p)("name"), " ")}.`,
+  frame_finished: (p) => (fields(p).ok === true ? `Frame made the finished file of${withText(reader(p)("name"), " ")}.` : `Frame couldn't make the finished file of${withText(reader(p)("name"), " ")}.`),
+  frame_idea_pressed: () => "You gave Frame's page an idea for a picture.",
+  frame_make_pressed: (p) => `You pressed Make for ${Number(fields(p).count)} ${fields(p).count === 1 ? "picture" : "pictures"}${withText(reader(p)("maker"), " with ")}.`,
+  frame_make_ended: (p) => `Frame made ${Number(fields(p).made)} of ${Number(fields(p).asked)} ${fields(p).asked === 1 ? "picture" : "pictures"}${withText(reader(p)("name"), " of ")}.${reader(p)("status") !== "done" && fields(p).may_count === true ? " What was sent may have counted against your plan." : ""}`,
+  frame_look_pressed: (p) => `You had a fresh viewer look at${withText(reader(p)("name"), " ")} in Frame.`,
   frame_folder_created: (p) => `You made the folder${withText(reader(p)("name"), " ")} in Frame's Library.`,
   frame_folder_renamed: (p) => `You renamed the folder${withText(reader(p)("before"), " ")} in Frame's Library${withText(reader(p)("name"), " to ")}.`,
   frame_folder_removed: (p) => `You removed the folder${withText(reader(p)("name"), " ")} from Frame's Library. What was in it stayed.`,

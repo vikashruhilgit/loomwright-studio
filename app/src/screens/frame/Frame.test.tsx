@@ -9,7 +9,7 @@ import { FrameScreen } from "./FrameScreen";
 import { screen as frame } from "./index";
 
 const COMMANDS = ["claude plugin marketplace update atelier", "claude plugin install frame@atelier"];
-const view = (extra: Partial<FrameResponse> = {}): FrameResponse => ({ install: { state: "missing", version: null, reason: null }, commands: COMMANDS, run: null, ...extra });
+const view = (extra: Partial<FrameResponse> = {}): FrameResponse => ({ install: { state: "missing", version: null, reason: null }, commands: COMMANDS, run: null, making: null, ...extra });
 const run = (extra: Partial<FrameInstallRun> = {}): FrameInstallRun => ({ state: "running", started_at: "2027-01-01T10:00:00.000Z", finished_at: null, steps: [], message: null, ...extra });
 const HERE = view({ install: { state: "installed", version: "0.4.0", reason: null } });
 
