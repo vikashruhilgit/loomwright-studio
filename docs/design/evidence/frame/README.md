@@ -1,6 +1,6 @@
 # Frame in Studio: the plan
 
-**The owner chose start screen 1 on 2027-01-01 (D338), and the first pull request builds it. The Library and naming a project were drawn the same day. The owner approved them ("I'm good with the design"), and the second pull request builds them (D339). Choosing a shape and a quality was drawn after that, and the owner hasn't seen it.** The page is [`frame.html`](../../mockups/frame.html). Its projects are made up. Six of its pictures (the balloon, the boat, the street, Mira twice and Tomas) were made with Grok on 2027-01-01, with the owner's yes, through Frame's sending command. The others were drawn on a Mac by a small 3D program and are still to be replaced. Most of the pictures of the drawings below were taken before that.
+**The owner chose start screen 1 on 2027-01-01 (D338), and the first pull request builds it. The Library and naming a project were drawn the same day. The owner approved them ("I'm good with the design"), and the second pull request builds them (D339). Choosing a shape and a quality was drawn after that. The owner turned the first drawing down, and the second waits for their yes.** The page is [`frame.html`](../../mockups/frame.html). Its projects are made up. Six of its pictures (the balloon, the boat, the street, Mira twice and Tomas) were made with Grok on 2027-01-01, with the owner's yes, through Frame's sending command. The others were drawn on a Mac by a small 3D program and are still to be replaced. Most of the pictures of the drawings below were taken before that.
 
 ## What the owner asked for
 
@@ -43,7 +43,7 @@ Tried on 2027-01-01 with Frame's own code: two films with the same name, each wi
 
 ## Shape and quality
 
-The owner, by voice: a choice of quality and of shape for a still, a moving picture, a reel, a film and a series, showing only what the chosen AI really offers. Drawn, not built: [before a still](before-a-still.webp), [before a clip](before-a-clip.webp), [naming a film](name-shape-quality.webp).
+The owner, by voice: a choice of quality and of shape for a still, a moving picture, a reel, a film and a series, showing only what the chosen AI really offers. The first drawing was a box with rows of buttons, and the owner turned it down as plain and dated. In the second there is no box: the frames hang in the shape and number chosen, the idea is a sentence whose parts can be changed, and the choices are one row below. Drawn, not built: [before a still](before-a-still.webp), [before a clip](before-a-clip.webp), [naming a film](name-shape-quality.webp).
 
 - **Only what the AI offers is shown.** Studio asks Frame (`frame makers --json`), which lists it for each job under `can`. A size or shape the AI can't make, such as full HD, is never shown or mentioned.
 
@@ -58,7 +58,7 @@ The owner, by voice: a choice of quality and of shape for a still, a moving pict
 | A new picture | 1:1, 16:9, 9:16, 3:2, 2:3 | No setting. Our six came out as 1248x832, 720x1280 and 1280x720 |
 | A clip | The same, and 4:3 and 3:4 | 480p or 720p. 720p unless told otherwise, and nothing above it |
 
-- **Shapes have plain names with the numbers:** Square 1:1, Wide 16:9, Upright 9:16. A reel starts on upright, a film or a series on wide.
+- **A shape is a small outline with its numbers,** and a screen reader hears its name too: Square 1:1, Wide 16:9, Upright 9:16. A reel starts on upright, a film or a series on wide.
 - **A film, a series or a reel keeps one shape for all its shots,** because mixed shapes don't join. It is chosen with the name.
 - **A film or a series sets its quality once, and one shot can differ.** Frame keeps the film's (`frame film quality NAME 720p`, read back as `film.quality` in `frame show`), and one clip can override it.
 - **A clip starts from the approved picture** (`--start`), and Studio fills that in. An end picture is possible (`--end`) and hasn't been tried with the real service. The owner touches either only if they want to.
