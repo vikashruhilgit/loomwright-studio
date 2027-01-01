@@ -54,14 +54,14 @@
   stroke-linejoin: round;
 }
 
-/* Inline approval: the amber strip of a card that waits on the owner, attention-soft header, summary, reason, the inbox's actions. */
+/* Inline approval: the amber bar of a card that waits on the owner, a header in attention, summary, reason, the inbox's actions. */
 .eventcard-approval {
   max-width: 560px;
   overflow: hidden;
+  padding-left: var(--space-2);
   border: 1px solid var(--edge);
-  border-left: 5px solid transparent;
   border-radius: var(--radius-md);
-  background: linear-gradient(to right, var(--attention-edge) 5px, var(--surface) 5px) border-box;
+  background: var(--waits);
   font-family: var(--type-body-family);
   font-size: var(--type-body-size);
   line-height: var(--type-body-line);
@@ -73,7 +73,6 @@
   flex-wrap: wrap;
   gap: var(--space-1) var(--space-2);
   padding: var(--space-2) var(--space-3);
-  background: var(--attention-soft);
   color: var(--attention);
   font-weight: 600;
   overflow-wrap: anywhere;
