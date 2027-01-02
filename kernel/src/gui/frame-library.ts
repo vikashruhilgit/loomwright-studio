@@ -9,7 +9,7 @@
 //   POST   /frame/projects              {kind, name}      a film or series, with a folder of its own under `~/Frame`
 //   PUT    /frame/projects/:id          {name}            the name on show, never the folder on disk
 //   GET    /frame/projects/:id          {…, items, made}  what is in one film or series
-//   and one thing, its pictures and Approve: `./frame-thing.ts`
+//   and one thing, its pictures and Approve: `./frame-thing.ts`, one film: `./frame-film.ts`, and playing: `./frame-clips.ts`
 //
 // Studio arranges and Frame makes (D338). Folders, names and order are rows in Studio's store. What was made is asked of
 // Frame's own `frame status --json`, one folder at a time: only the pictures it lists are read (D340). A Library folder isn't one on
@@ -27,7 +27,9 @@ import { NO_REF, appendEvent } from "../loop/internal.js";
 import type { Store } from "../store/store.js";
 import { SHARED_DIR, answerOf, frameDesk, isObject, isRealDir } from "./frame-ask.js";
 import type { FrameAskDeps, FrameMade } from "./frame-ask.js";
-import { PictureShelf } from "./frame-pictures.js";
+import { createFrameClipRoutes } from "./frame-clips.js";
+import { createFrameFilmRoutes } from "./frame-film.js";
+import { PictureShelf, filmFolders } from "./frame-pictures.js";
 import type { ListedPicture } from "./frame-pictures.js";
 import { FrameSizes, NO_COUNT } from "./frame-sizes.js";
 import type { FrameSize, SizeWanted } from "./frame-sizes.js";
@@ -60,6 +62,8 @@ export interface FrameItem {
   readonly who: FrameSays | null;
   /** The key of its picture. A project shows its newest. Null: there is none to show. */
   readonly picture: string | null;
+  /** Its finished GIF, by the key of a picture, or its finished clip or film, by the key of a clip (D345). Null: there is none that is still right. */
+  readonly moving: { readonly kind: "gif" | "clip"; readonly key: string } | null;
   /** For a project: how many things were made in it, and how many wait for the owner. Null: Frame couldn't be asked. */
   readonly inside: { readonly made: number; readonly waiting: number } | null;
   /** Its folder on disk isn't there any more. */
@@ -98,9 +102,12 @@ export interface Made {
   /** That picture's fingerprint, from a Frame that gives one (0.6.0). */
   readonly sha: string | null;
   readonly changed: string | null;
+  /** The finished file, if nothing has changed since it was made. */
+  readonly finished: { readonly file: string; readonly sha: string } | null;
 }
 
 const KIND_OF = { photo: "still", gif: "moving", clip: "moving", film: "film" } as const;
+const SHA = /^[0-9a-f]{64}$/;
 const WHO: readonly unknown[] = ["working", "waiting", "done", "broken"];
 
 /** What one folder's answer lists, or why it can't be used. One entry nobody can read spoils the answer: a short list would look whole. */
@@ -114,7 +121,8 @@ export function readAnswer(text: string): readonly Made[] | string {
     const known = p.type === null || (typeof p.type === "string" && Object.hasOwn(KIND_OF, p.type));
     if (!known || !WHO.includes(p.who)) return `its answer says something of ${p.name} that this Studio doesn't know`;
     const at = typeof p.changed === "string" ? Date.parse(p.changed) : Number.NaN;
-    made.push({ name: p.name, type: p.type as Made["type"], who: p.who as FrameWho, approved: p.do === "finish" && p.who === "working", picture: typeof p.picture === "string" && p.picture !== "" ? p.picture : null, sha: typeof p.picture_sha === "string" && /^[0-9a-f]{64}$/.test(p.picture_sha) ? p.picture_sha : null, changed: Number.isNaN(at) ? null : new Date(at).toISOString() });
+    const done = isObject(p.finished) && p.finished.current === true && typeof p.finished.file === "string" && typeof p.finished.sha === "string" && SHA.test(p.finished.sha) ? { file: p.finished.file, sha: p.finished.sha } : null;
+    made.push({ finished: done, name: p.name, type: p.type as Made["type"], who: p.who as FrameWho, approved: p.do === "finish" && p.who === "working", picture: typeof p.picture === "string" && p.picture !== "" ? p.picture : null, sha: typeof p.picture_sha === "string" && SHA.test(p.picture_sha) ? p.picture_sha : null, changed: Number.isNaN(at) ? null : new Date(at).toISOString() });
   }
   return made;
 }
@@ -147,6 +155,7 @@ export function createFrameLibraryRoutes(deps: FrameAskDeps = {}): readonly Cont
   const desk = frameDesk(deps);
   const { root, isThere, asker } = desk;
   const shelf = new PictureShelf();
+  const clips = new PictureShelf();
 
   const projects = (store: Store): readonly ProjectRow[] => store.prepare<[], ProjectRow>("SELECT id, kind, name, name_key, dir, folder_id, created_at FROM frame_projects ORDER BY id").all();
   const hasFolder = (store: Store, id: number): boolean => store.prepare("SELECT 1 FROM frame_folders WHERE id = ?").get(id) !== undefined;
@@ -161,9 +170,21 @@ export function createFrameLibraryRoutes(deps: FrameAskDeps = {}): readonly Cont
 
   const thingId = (m: Made, project?: number): string => `${project === undefined ? "made" : `in:${project}`}:${m.type ?? "unknown"}:${m.name}`;
   const says = (m: Made): FrameSays => (m.approved ? "approved" : m.who);
-  /** The keys of a folder's pictures, in the order of its things. */
+  const foldersOf = (m: Made): readonly string[] => (m.type === "film" ? filmFolders(m.name) : [`frame-work/${m.name}`]);
+  /** The keys of a folder's pictures, in the order of its things. What many things share, as films do `assets`, needs a fingerprint. */
   const picturesOf = (dir: string, list: readonly Made[]): readonly (string | null)[] =>
-    shelf.put(`folder:${dir}`, list.map((m): ListedPicture | null => (m.picture === null || m.type === null || !THING_NAME.test(m.name) ? null : { dir, folder: `${m.type === "film" ? "stories" : "frame-work"}/${m.name}`, file: m.picture, mark: m.sha ?? m.changed ?? "", sha: m.sha })));
+    shelf.put(`folder:${dir}`, list.map((m): ListedPicture | null => (m.picture === null || m.type === null || !THING_NAME.test(m.name) || (m.type === "film" && m.sha === null) ? null : { dir, folders: foldersOf(m), file: m.picture, mark: m.sha ?? m.changed ?? "", sha: m.sha })));
+  /** What of a folder's things moves, in the order of its things. */
+  const movingOf = (dir: string, list: readonly Made[]): readonly FrameItem["moving"][] => {
+    const listed = (on: PictureShelf, type: (m: Made) => boolean): readonly (string | null)[] =>
+      on.put(`moving:${dir}`, list.map((m): ListedPicture | null => (m.finished === null || !type(m) || !THING_NAME.test(m.name) ? null : { dir, folders: foldersOf(m), file: m.finished.file, mark: m.finished.sha, sha: m.finished.sha })));
+    const gifs = listed(shelf, (m) => m.type === "gif");
+    const films = listed(clips, (m) => m.type === "clip" || m.type === "film");
+    return list.map((_, i) => {
+      const [gif, clip] = [gifs[i] ?? null, films[i] ?? null];
+      return gif !== null ? { kind: "gif", key: gif } : clip !== null ? { kind: "clip", key: clip } : null;
+    });
+  };
   const bin = createFrameTrash(deps, { ...desk, madeIn, thingId });
   const sizes = new FrameSizes(desk.home);
   const markOf = (list: readonly Made[]): string => JSON.stringify(list.map((m) => [m.type, m.name, m.who, m.changed]));
@@ -172,12 +193,13 @@ export function createFrameLibraryRoutes(deps: FrameAskDeps = {}): readonly Cont
   /** A folder's things. One with a name Studio can't use as a folder's has no size. */
   const itemsOf = async (dir: string, list: readonly Made[], approved: ReadonlySet<string>, folderOf: (id: string) => number | null, project?: number): Promise<readonly FrameItem[]> => {
     const pictures = picturesOf(dir, list);
+    const moving = movingOf(dir, list);
     const named = list.filter((m) => THING_NAME.test(m.name));
     const counts = await sizes.of(named.map((m) => sizeOfThing(dir, m)));
     const known = new Map(named.map((m, i) => [m, counts[i] ?? null]));
     return list.map((m, i) => {
       const id = thingId(m, project);
-      return { id, kind: m.type === null ? "unknown" : KIND_OF[m.type], name: m.name, folder: folderOf(id), at: m.changed, who: says(m), picture: pictures[i] ?? null, inside: null, gone: false, approved: isApproved(m, id, approved) ? 1 : 0, size: known.has(m) ? (known.get(m) ?? null) : NO_COUNT };
+      return { id, kind: m.type === null ? "unknown" : KIND_OF[m.type], name: m.name, folder: folderOf(id), at: m.changed, who: says(m), picture: pictures[i] ?? null, moving: moving[i] ?? null, inside: null, gone: false, approved: isApproved(m, id, approved) ? 1 : 0, size: known.has(m) ? (known.get(m) ?? null) : NO_COUNT };
     });
   };
 
@@ -210,7 +232,7 @@ export function createFrameLibraryRoutes(deps: FrameAskDeps = {}): readonly Cont
       const pictures = list === null ? [] : picturesOf(p.dir, list);
       const newest = (list ?? []).reduce((best, m, i) => (pictures[i] != null && (best === -1 || (m.changed ?? "") > (list?.[best]?.changed ?? "")) ? i : best), -1);
       const gone = !isThere(p.dir);
-      return { id: `project:${p.id}`, kind: p.kind, name: p.name, folder: p.folder_id, at, who: null, picture: pictures[newest] ?? null, inside, gone, approved: (list ?? []).filter((m) => isApproved(m, thingId(m, p.id), approved)).length, size: gone ? null : (known[n] ?? null) };
+      return { id: `project:${p.id}`, kind: p.kind, name: p.name, folder: p.folder_id, at, who: null, picture: pictures[newest] ?? null, moving: null, inside, gone, approved: (list ?? []).filter((m) => isApproved(m, thingId(m, p.id), approved)).length, size: gone ? null : (known[n] ?? null) };
     });
     items.push(...loose);
     const wrong = [...answers.values()].find((a): a is string => typeof a === "string");
@@ -395,6 +417,8 @@ export function createFrameLibraryRoutes(deps: FrameAskDeps = {}): readonly Cont
     { method: "PUT", path: "/frame/projects/:id", handler: owners(renameProject) },
     { method: "GET", path: "/frame/projects/:id", handler: inProject },
     ...bin.routes,
-    ...createFrameThingRoutes(desk, shelf),
+    ...createFrameThingRoutes(desk, shelf, clips),
+    ...createFrameFilmRoutes(desk, clips),
+    ...createFrameClipRoutes(desk, clips),
   ] satisfies ContributedRoute[]);
 }

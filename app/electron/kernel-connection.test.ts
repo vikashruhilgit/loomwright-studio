@@ -563,9 +563,22 @@ describe("the per-call deadline", () => {
     expect(await conn.request({ method: "GET", path: "/automate/paused-runs" })).toEqual({ ok: false, status: 0, connection: { state: "unreachable", reason: "timeout" } });
     expect(await conn.request({ method: "GET", path: "/health" })).toEqual({ ok: true, status: 200, body: { runs: [] } });
     // The health reads too: the first one waits for machine-health.sh (measured 10 s to 13 s at load 15 to 20 on 12 CPUs).
-    expect(SLOW_READ_ROUTES).toEqual(new Set(["GET /loomwright/workspaces/:id/lanes", "GET /loomwright/workspaces/:id/lanes/:run_id", "GET /health", "GET /health/summary", "GET /detect/sign-ins", "POST /detect/sign-ins/refresh"]));
+    expect(SLOW_READ_ROUTES).toEqual(new Set(["GET /loomwright/workspaces/:id/lanes", "GET /loomwright/workspaces/:id/lanes/:run_id", "GET /health", "GET /health/summary", "GET /detect/sign-ins", "POST /detect/sign-ins/refresh", "GET /frame/clip/:key"]));
     // Above the worst lane-page read measured on the live kernel (48 s at load 78 on 12 CPUs).
     expect(SLOW_READ_TIMEOUT_MS).toBeGreaterThan(48_000);
+  });
+});
+
+describe("a piece of a clip (D345)", () => {
+  it("is asked for with the token, by a key and never by a path, and the window has no route to it", async () => {
+    writeApiInfo({ port: 4317, pid: 77 });
+    const conn = createKernelConnection(deps());
+    const key = "ab".repeat(16);
+    expect(await conn.clipPart(key, 4096)).toEqual({ ok: true, status: 200, body: { ok: "yes" } });
+    expect(calls.map((c) => [c.url, new Headers(c.init.headers).get("authorization")])).toEqual([[`http://127.0.0.1:4317/frame/clip/${key}/part?from=4096`, `Bearer ${TOKEN}`]]);
+    for (const bad of ["", "../status", `${key}/part`, key.toUpperCase(), "mug.mp4"]) expect(await conn.clipPart(bad, 0)).toMatchObject({ ok: false, status: 400 });
+    expect(await conn.request({ method: "GET", path: "/frame/clip/:key/part" as RoutePath, params: { key } } as never)).toMatchObject({ ok: false, status: 400 });
+    expect(calls).toHaveLength(1);
   });
 });
 

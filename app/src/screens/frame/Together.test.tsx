@@ -18,7 +18,7 @@ afterEach(() => {
 
 const MADE = { state: "ok", version: "0.5.0", reason: null } as const;
 const mb = (n: number, more = false): FrameSize => ({ bytes: n * 1e6, more });
-const item = (id: string, kind: FrameItem["kind"], name: string, extra: Partial<FrameItem> = {}): FrameItem => ({ id, kind, name, folder: null, at: "2027-01-01T10:00:00.000Z", who: "done", picture: null, inside: null, gone: false, approved: 0, size: mb(1), ...extra });
+const item = (id: string, kind: FrameItem["kind"], name: string, extra: Partial<FrameItem> = {}): FrameItem => ({ id, kind, name, folder: null, at: "2027-01-01T10:00:00.000Z", who: "done", picture: null, moving: null, inside: null, gone: false, approved: 0, size: mb(1), ...extra });
 const MUG = item("made:photo:mug", "still", "mug", { folder: 1, size: mb(4.2), approved: 1 });
 const CAT = item("made:gif:cat", "moving", "cat", { size: mb(20) });
 const FILM = item("project:7", "film", "Red umbrella", { who: null, inside: { made: 3, waiting: 0 }, approved: 2, size: mb(100) });

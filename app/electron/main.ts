@@ -11,7 +11,7 @@ import "./late-failures";
 import { existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
-import { Menu, app, clipboard, dialog, ipcMain, powerMonitor, safeStorage, screen, session, shell, systemPreferences } from "electron";
+import { Menu, app, clipboard, dialog, ipcMain, powerMonitor, protocol, safeStorage, screen, session, shell, systemPreferences } from "electron";
 import type { BrowserWindowConstructorOptions, IpcMainInvokeEvent, OpenDialogOptions, WebContents } from "electron";
 import type { ApiRequest, FeedRelayFrame, KernelLogReveal, KernelUpdate, KeptTabsAnswer, KeptTabsLock, KeptTabsState, OwnPageStill, OwnPageText, OwnTabsState, PhraseTry, SetupState, TalkCards, TalkEnd, TalkEvent } from "../src/api/contract";
 import type { MacSetupState } from "../src/api/mac-setup";
@@ -31,6 +31,7 @@ import { CHANNELS, HAS_KEPT_TABS, HAS_MAC_SETUP, HAS_OWN_TABS, PLAYS_WINDOWS } f
 import { appMenuTemplate, contextMenuTemplate } from "./context-menu";
 import { DEEP_LINK_SCHEME, linkIn, registerDeepLinks } from "./deeplink";
 import { showsWindow } from "./hidden-window";
+import { allowClipAddress, serveClips } from "./frame-clips";
 import { createKernelConnection } from "./kernel-connection";
 import type { FeedHandle, KernelConnection } from "./kernel-connection";
 import { askUpdate } from "./keeper/door";
@@ -485,6 +486,8 @@ function addContextMenu(contents: WebContents, window: () => StudioWindow | unde
 }
 
 async function main(): Promise<void> {
+  // Electron takes this only before it is ready.
+  allowClipAddress(protocol);
   if (WINDOWS) {
     // Windows starts a second Studio for a link or another press on its icon. That one hands over what it was started
     // with (`second-instance` below) and ends. On the Mac the system itself keeps to one.
@@ -700,6 +703,8 @@ async function main(): Promise<void> {
   // Every web permission stays refused, the microphone too: the listening helper hears a talk, never the window
   // (`talk.ts`). macOS's own question is asked by this process alone (`microphone.ts`), after the owner's press.
   session.defaultSession.setPermissionRequestHandler((_contents, _permission, decide) => decide(false));
+  // Only Studio's own windows use this session: the owner's tabs and a browser task have others, where the address isn't known.
+  serveClips(session.defaultSession.protocol, kernel, log);
   // An explicit Edit menu, so ⌘C, ⌘V, ⌘X, ⌘A and ⌘Z work in every field and on every selection.
   Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate(app.isPackaged, process.platform)));
   // The theme goes on before any window exists, so the first paint is already in the owner's theme.

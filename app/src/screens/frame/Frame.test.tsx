@@ -108,7 +108,7 @@ describe("Install Frame", () => {
 });
 
 const said = (status: number, error: string) => ({ ok: false, status, body: { error, message: error } }) as never;
-const item = (id: string, kind: FrameItem["kind"], name: string, extra: Partial<FrameItem> = {}): FrameItem => ({ id, kind, name, folder: null, at: "2027-01-01T10:00:00.000Z", who: "done", picture: null, inside: null, gone: false, approved: 0, size: null, ...extra });
+const item = (id: string, kind: FrameItem["kind"], name: string, extra: Partial<FrameItem> = {}): FrameItem => ({ id, kind, name, folder: null, at: "2027-01-01T10:00:00.000Z", who: "done", picture: null, moving: null, inside: null, gone: false, approved: 0, size: null, ...extra });
 const shelf = (extra: Partial<FrameLibraryResponse> = {}): FrameLibraryResponse => ({
   folders: [{ id: 1, name: "Blog" }, { id: 2, name: "Shop" }],
   items: [

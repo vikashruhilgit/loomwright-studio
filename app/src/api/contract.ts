@@ -35,7 +35,7 @@ export type RouteOrigin =
   | "phase-1"
   | "d267"
   | "d326"
-  | "d286" | "d287" | "d292" | "d294" | "d304" | "d313" | "d317" | "d319" | "d320" | "d327" | "d334" | "d338" | "d339" | "d340" | "d341" | "d342"
+  | "d286" | "d287" | "d292" | "d294" | "d304" | "d313" | "d317" | "d319" | "d320" | "d327" | "d334" | "d338" | "d339" | "d340" | "d341" | "d342" | "d345"
   | "brain"
   | "notifications"
   | "approvals"
@@ -277,6 +277,7 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "POST", path: "/frame/making/:id/stop", origin: "d341" },
   { method: "POST", path: "/frame/making/:id/look", origin: "d341" },
   { method: "POST", path: "/frame/library/delete", origin: "d342" },
+  { method: "GET", path: "/frame/clip/:key", origin: "d345" },
   { method: "GET", path: "/triggers/:id/fires", origin: "p7-item-05" },
   { method: "GET", path: "/memory", origin: "p7-item-06" },
   { method: "GET", path: "/memory/file", origin: "p7-item-06" },
@@ -1257,6 +1258,9 @@ export interface FrameItem {
   readonly who: "working" | "approved" | "waiting" | "done" | "broken" | null;
   /** The key of its picture, for `GET /frame/picture/:key`. A film or series shows its newest. Null: there is none to show. */
   readonly picture: string | null;
+  /** Its finished file that moves (D345): a GIF by the key of a picture, a clip or film by the key of a clip, for `clipAddress`. Null: there is none
+   *  that is still right. */
+  readonly moving: { readonly kind: "gif" | "clip"; readonly key: string } | null;
   /** What was made in a film or series. Null: Frame couldn't be asked. */
   readonly inside: { readonly made: number; readonly waiting: number } | null;
   /** Its folder on disk isn't there any more. */
@@ -1339,9 +1343,12 @@ export interface FrameThingQuery {
 
 export interface FrameVersion {
   readonly id: string;
-  /** It is a clip: there is no picture to show. */
+  /** It moves: a clip, or a GIF. */
   readonly moves: boolean;
+  /** The key of a still or a GIF. */
   readonly picture: string | null;
+  /** The key of a clip, for `clipAddress` (D345). */
+  readonly clip: string | null;
   /** The file's fingerprint: an approval names it. */
   readonly sha: string;
   readonly maker: string | null;
@@ -1368,6 +1375,8 @@ export interface FrameThing {
   readonly approved: { readonly version: string; readonly here: boolean; readonly current: boolean } | null;
   /** The key of the finished GIF. */
   readonly finished: string | null;
+  /** The key of the finished clip (D345). */
+  readonly finished_clip: string | null;
   /** An approved still whose finished file isn't made. */
   readonly unfinished: boolean;
   readonly finish_message: string | null;
@@ -1380,6 +1389,15 @@ export interface FramePicture {
   readonly type: "image/png" | "image/jpeg" | "image/webp" | "image/gif";
   readonly data: string;
 }
+
+/** `GET /frame/clip/:key` (D345): a clip or film is there and plays. Its bytes come from the address of `clipAddress`, never through a route. */
+export interface FrameClip {
+  readonly type: "video/mp4" | "video/webm";
+  readonly size: number;
+}
+/** The one kind of address the page's rules let it play from (`media-src` in `index.html`). The main process answers it (`electron/frame-clips.ts`). */
+export const CLIP_SCHEME = "frame-clip";
+export const clipAddress = (key: string): string => `${CLIP_SCHEME}://clip/${key}`;
 
 /** The owner's yes to one picture: the very file that was on show, and every fault they were shown. */
 // ---- Making a still (D341): GET /frame/makers, POST /frame/making and below it, POST /frame/finish ----------------
@@ -3520,6 +3538,7 @@ export interface ContractRouteMap {
   "GET /frame/projects/:id": Route<NoQuery, undefined, FrameInsideResponse>;
   "GET /frame/thing": Route<FrameThingQuery, undefined, FrameThing>;
   "GET /frame/picture/:key": Route<NoQuery, undefined, FramePicture>;
+  "GET /frame/clip/:key": Route<NoQuery, undefined, FrameClip>;
   "POST /frame/approve": Route<NoQuery, FrameApproveBody, FrameThing>;
   "POST /frame/finish": Route<NoQuery, { readonly item: string }, FrameThing>;
   "GET /frame/makers": Route<NoQuery, undefined, FrameMakersResponse>;

@@ -120,13 +120,13 @@ Tried the same day with Frame's own code, 0.5.0 and 0.6.0: an approval went thro
 | Approving | A route for the owner's app only. Wright gets no tool for it, and it isn't on the list for voice (D243). The press names the version and its fingerprint, so a file that changed in between isn't approved. Studio keeps its own record |
 | Faults | With faults left, the button asks once more and names them |
 | Pictures and GIFs | Shown as pictures, which the page rules already allow |
-| Clips and films | The app's main process serves them from an address of its own, with one new `media-src` rule for that address only. Only files a project lists are served |
+| Clips and films | The app's main process serves them from an address of its own, with one new `media-src` rule for that address only. Only files a project lists are served. Built as [D345](../../../decisions/D345.md) |
 
 ## Decisions it touches
 
 - **Follows:** D9, D31, D32, D191, D199, D225, D243, D336.
 - **Extends:** D62, to installing Frame.
-- **Recorded as** D338, D339, D340, D341 and D342. The `media-src` rule gets its own decision with the fifth pull request.
+- **Recorded as** D338, D339, D340, D341, D342 and D345.
 
 ## Pull requests
 

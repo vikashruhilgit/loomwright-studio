@@ -23,16 +23,15 @@ import { readPicture } from "./frame-pictures.js";
 import { isNewerRelease } from "../loomwright/update-state.js";
 import { forViewer, makingOf } from "./frame-make.js";
 import type { FrameUnfit } from "./frame-make.js";
-import type { PictureShelf } from "./frame-pictures.js";
+import type { ListedPicture, PictureShelf } from "./frame-pictures.js";
 
 /** What Frame keeps as the owner's words. Constants: the press is the yes. */
 const YES = "Yes, I approve this picture. Pressed in Studio.";
 const YES_WITH_FAULTS = "Yes, I approve this picture with the faults I was shown. Pressed in Studio.";
 /** As Frame allows a name, so it can never be read as an option. */
 export const THING_NAME = /^[a-z0-9][a-z0-9-]{0,199}$/;
-const SHA = /^[0-9a-f]{64}$/;
-const TYPES = ["photo", "gif", "clip"] as const;
-type ThingType = (typeof TYPES)[number];
+export const SHA = /^[0-9a-f]{64}$/;
+type ThingType = "photo" | "gif" | "clip";
 
 /** Why a version can't be approved here, or null when it can. */
 export type FrameBlocked = "rejected" | "changed" | "viewer" | "list" | "closed" | "clip" | FrameUnfit;
@@ -40,7 +39,10 @@ export type FrameBlocked = "rejected" | "changed" | "viewer" | "list" | "closed"
 export interface FrameVersion {
   readonly id: string;
   readonly moves: boolean;
+  /** A still, or a clip that is a GIF. */
   readonly picture: string | null;
+  /** The key it plays by (D345). */
+  readonly clip: string | null;
   readonly sha: string;
   /** Which AI made it, as Frame keeps it. */
   readonly maker: string | null;
@@ -65,6 +67,8 @@ export interface FrameThingView {
   readonly approved: { readonly version: string; readonly here: boolean; readonly current: boolean } | null;
   /** The finished GIF. */
   readonly finished: string | null;
+  /** The finished clip. */
+  readonly finished_clip: string | null;
   /** An approved still whose finished file isn't made. */
   readonly unfinished: boolean;
   /** Why it couldn't be made just now. */
@@ -73,30 +77,32 @@ export interface FrameThingView {
   readonly making: ReturnType<typeof makingOf>;
 }
 
-interface Place {
+export interface Place<T = ThingType> {
   readonly dir: string;
-  readonly type: ThingType;
+  readonly type: T;
   readonly name: string;
   readonly project: FrameThingView["project"];
 }
 
-const refused = (status: number, error: string, message: string): ContributedRouteResponse => ({ status, body: { error, message } });
-const NO_ITEM = refused(404, "item_not_found", "that isn't there any more");
-const text = (v: unknown, max = 2000): string => (typeof v === "string" ? v.slice(0, max) : "");
+export const refused = (status: number, error: string, message: string): ContributedRouteResponse => ({ status, body: { error, message } });
+export const NO_ITEM = refused(404, "item_not_found", "that isn't there any more");
+export const text = (v: unknown, max = 2000): string => (typeof v === "string" ? v.slice(0, max) : "");
 
-/** Where the thing with this id is. The id is Studio's own, and every part of it is looked up or checked. */
-function placeOf(store: Store, item: unknown): Place | null {
-  const m = typeof item === "string" ? /^(made|in:([1-9]\d{0,14})):(photo|gif|clip):([a-z0-9-]+)$/.exec(item) : null;
+const TYPES: readonly ThingType[] = ["photo", "gif", "clip"];
+
+/** Where the thing with this id is, if it is of one of these types. The id is Studio's own, and every part of it is looked up or checked. */
+export function placeOf<T extends string>(store: Store, item: unknown, types: readonly T[]): Place<T> | null {
+  const m = typeof item === "string" ? /^(made|in:([1-9]\d{0,14})):([a-z]+):([a-z0-9-]+)$/.exec(item) : null;
   const name = m?.[4];
-  if (m === null || name === undefined || !THING_NAME.test(name)) return null;
-  const type = m[3] as ThingType;
+  const type = types.find((t) => t === m?.[3]);
+  if (m === null || name === undefined || type === undefined || !THING_NAME.test(name)) return null;
   if (m[2] === undefined) return { dir: SHARED_DIR, type, name, project: null };
   const row = store.prepare<[number], { id: number; name: string; dir: string }>("SELECT id, name, dir FROM frame_projects WHERE id = ?").get(Number(m[2]));
   return row === undefined ? null : { dir: row.dir, type, name, project: { id: row.id, name: row.name } };
 }
 
 /** Frame's `show --json` of one thing as the page needs it, or what is wrong with it. A version this file can't read spoils it. */
-export function readThing(answer: Readonly<Record<string, unknown>>, item: string, at: Place, shelf: PictureShelf, here: (version: string, sha: string) => boolean): Omit<FrameThingView, "making"> | string {
+export function readThing(answer: Readonly<Record<string, unknown>>, item: string, at: Place, shelf: PictureShelf, clips: PictureShelf, here: (version: string, sha: string) => boolean): Omit<FrameThingView, "making"> | string {
   if (answer.type !== at.type || answer.name !== at.name) return "it answered about something else";
   const { versions, list, stages, approvals, agreed, finished } = answer;
   if (!Array.isArray(versions) || !Array.isArray(list) || !Array.isArray(stages) || !Array.isArray(approvals)) return "its answer leaves something out";
@@ -105,10 +111,11 @@ export function readThing(answer: Readonly<Record<string, unknown>>, item: strin
   const open = (stages as readonly unknown[]).find((s) => isObject(s) && s.state === "open");
   const stage = isObject(open) ? open.name : null;
   const listAgreed = isObject(agreed) && agreed.current === true;
-  const folder = `frame-work/${at.name}`;
+  const fileOf = (file: string, sha: string): ListedPicture => ({ dir: at.dir, folders: [`frame-work/${at.name}`], file, mark: sha, sha });
 
-  const rows: Omit<FrameVersion, "picture">[] = [];
-  const files: ({ dir: string; folder: string; file: string; mark: string; sha: string | null } | null)[] = [];
+  const rows: Omit<FrameVersion, "picture" | "clip">[] = [];
+  const files: (ListedPicture | null)[] = [];
+  const plays: (ListedPicture | null)[] = [];
   for (const v of versions as readonly unknown[]) {
     if (!isObject(v) || typeof v.id !== "string" || !/^v[1-9]\d{0,5}$/.test(v.id) || typeof v.file !== "string" || typeof v.sha !== "string" || !SHA.test(v.sha) || (v.stage !== "still" && v.stage !== "move")) return "it lists a version this Studio can't read";
     if (!(v.answers === null || Array.isArray(v.answers)) || !Array.isArray(v.extra) || !Array.isArray(v.measured)) return "it lists a version this Studio can't read";
@@ -126,10 +133,14 @@ export function readThing(answer: Readonly<Record<string, unknown>>, item: strin
     const blocked: FrameBlocked | null =
       v.rejected !== false ? "rejected" : v.unchanged !== true ? "changed" : v.stage === "move" ? "clip" : v.stage !== stage ? "closed" : !listAgreed ? "list" : v.waiting_for_viewer !== false || v.answers === null ? "viewer" : null;
     rows.push({ id: v.id, moves: v.stage === "move", sha: v.sha, maker: typeof v.maker === "string" && v.maker !== "" ? v.maker.slice(0, 60) : null, rejected: v.rejected === true ? text(v.why_rejected) : null, seen: v.answers === null ? null : seen, faults, blocked });
-    files.push(v.stage === "still" && v.unchanged === true ? { dir: at.dir, folder, file: v.file, mark: v.sha, sha: v.sha } : null);
+    const listed = v.unchanged === true ? fileOf(v.file, v.sha) : null;
+    const asPicture = v.stage === "still" || v.file.toLowerCase().endsWith(".gif");
+    files.push(asPicture ? listed : null);
+    plays.push(asPicture ? null : listed);
   }
-  const gif = at.type === "gif" && isObject(finished) && finished.current === true && typeof finished.file === "string" && typeof finished.sha === "string" && SHA.test(finished.sha) ? { dir: at.dir, folder, file: finished.file, mark: finished.sha, sha: finished.sha } : null;
-  const keys = shelf.put(`thing:${at.dir}:${at.name}`, [...files, gif]);
+  const result = isObject(finished) && finished.current === true && typeof finished.file === "string" && typeof finished.sha === "string" && SHA.test(finished.sha) ? fileOf(finished.file, finished.sha) : null;
+  const keys = shelf.put(`thing:${at.dir}:${at.name}`, [...files, at.type === "gif" ? result : null]);
+  const clipKeys = clips.put(`thing:${at.dir}:${at.name}`, [...plays, at.type === "clip" ? result : null]);
   const yes = (approvals as readonly unknown[]).find((a) => isObject(a) && a.stage === "still");
   return {
     item,
@@ -137,16 +148,17 @@ export function readThing(answer: Readonly<Record<string, unknown>>, item: strin
     kind: at.type === "photo" ? "still" : "moving",
     project: at.project,
     words: text(answer.words),
-    versions: rows.map((r, i) => ({ ...r, picture: keys[i] ?? null })),
+    versions: rows.map((r, i) => ({ ...r, picture: keys[i] ?? null, clip: clipKeys[i] ?? null })),
     best: typeof answer.best === "string" ? answer.best : null,
     approved: isObject(yes) && typeof yes.version === "string" && typeof yes.sha === "string" ? { version: yes.version, here: here(yes.version, yes.sha), current: yes.current === true } : null,
     finished: keys.at(-1) ?? null,
+    finished_clip: clipKeys.at(-1) ?? null,
     unfinished: at.type === "photo" && isObject(yes) && yes.current === true && !(isObject(finished) && finished.current === true),
     finish_message: null,
   };
 }
 
-export function createFrameThingRoutes(desk: FrameDesk, shelf: PictureShelf): readonly ContributedRoute[] {
+export function createFrameThingRoutes(desk: FrameDesk, shelf: PictureShelf, clips: PictureShelf): readonly ContributedRoute[] {
   /** Whether a picture can be looked at, by its fingerprint: the same bytes are never read twice for it. */
   const fits = new Map<string, FrameUnfit | null>();
   /** A viewer this page asks can't look at every picture. Such a one waits for nothing that the owner could press. */
@@ -171,7 +183,7 @@ export function createFrameThingRoutes(desk: FrameDesk, shelf: PictureShelf): re
 
   /** What Frame says about it now. */
   async function look(store: Store, item: unknown): Promise<{ readonly view: FrameThingView; readonly at: Place; readonly program: string } | ContributedRouteResponse> {
-    const at = placeOf(store, item);
+    const at = placeOf(store, item, TYPES);
     if (at === null || !desk.isThere(at.dir)) return NO_ITEM;
     const ask = desk.asker();
     if (!("program" in ask)) return refused(409, "frame_unavailable", ask.state === "old" ? `Frame ${ask.version ?? ""} is too old to show its versions: it can from version 0.5.0` : "Frame isn't installed, or is switched off");
@@ -179,7 +191,7 @@ export function createFrameThingRoutes(desk: FrameDesk, shelf: PictureShelf): re
     const answer = answerOf(r.text);
     const why = typeof answer === "string" ? (r.ok ? answer : r.reason) : answer.ok === true ? null : text(answer.error, 300) || r.reason;
     if (why !== null || typeof answer === "string") return refused(409, "frame_unavailable", `Frame can't show it: ${why}`);
-    const view = readThing(answer, item as string, at, shelf, (version, sha) => pressedHere(store, item as string, version, sha));
+    const view = readThing(answer, item as string, at, shelf, clips, (version, sha) => pressedHere(store, item as string, version, sha));
     const making = at.project === null && at.type === "photo" ? makingOf(store, at.name) : null;
     return typeof view === "string" ? refused(409, "frame_unavailable", `Frame can't show it: ${view}`) : { view: { ...(await fitting(view, making, ask.version)), making }, at, program: ask.program };
   }

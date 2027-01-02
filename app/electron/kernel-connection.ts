@@ -57,12 +57,15 @@ export const SLOW_READ_TIMEOUT_MS = 60_000;
  * The contract routes (`"<METHOD> <path>"`) that get `SLOW_READ_TIMEOUT_MS`. The health reads answer from the
  * kernel's cached sample once there is one; only the first, which waits for `machine-health.sh` (up to its 30 s
  * limit), needs the room: measured 2026-12-12 at load 15 to 20 on 12 CPUs, `GET /health` took 10 s to 13 s.
+ * D345: before a clip plays the kernel reads the whole file, which may have 4 GB.
  * D201: the sign-in check looks for the tools, then gives each up to 20 s to answer.
  */
-export const SLOW_READ_ROUTES: ReadonlySet<string> = new Set(["GET /loomwright/workspaces/:id/lanes", "GET /loomwright/workspaces/:id/lanes/:run_id", "GET /health", "GET /health/summary", "GET /detect/sign-ins", "POST /detect/sign-ins/refresh"]);
+export const SLOW_READ_ROUTES: ReadonlySet<string> = new Set(["GET /loomwright/workspaces/:id/lanes", "GET /loomwright/workspaces/:id/lanes/:run_id", "GET /health", "GET /health/summary", "GET /detect/sign-ins", "POST /detect/sign-ins/refresh", "GET /frame/clip/:key"]);
 
 /** How long the kernel gets to answer whether it is still there, after a call lost its connection. */
 const STILL_THERE_TIMEOUT_MS = 2_000;
+/** As the kernel makes it. */
+export const CLIP_KEY = /^[0-9a-f]{32}$/;
 const TOKEN_SHAPE = /^[0-9a-f]{64}$/;
 
 export interface KernelConnectionDeps {
@@ -100,6 +103,8 @@ export interface KernelConnection {
   request(req: ApiRequest): Promise<ApiResult<unknown>>;
   /** One call to `/voice-approval` (D243), which isn't in the contract: the window can't make it, only the main process. */
   voiceApproval(method: "GET" | "PUT" | "POST", path: string, body?: unknown): Promise<ApiResult<unknown>>;
+  /** A piece of a clip from byte `from` on (D345). Not in the contract either. */
+  clipPart(key: string, from: number): Promise<ApiResult<unknown>>;
   /** The feed: `subscribe` from `after`, each server frame and the close passed to `onFrame`. */
   openFeed(after: number, onFrame: (frame: FeedRelayFrame) => void): Promise<{ readonly state: KernelConnectionState; readonly handle?: FeedHandle }>;
 }
@@ -223,6 +228,13 @@ export function createKernelConnection(deps: KernelConnectionDeps): KernelConnec
       const where = await locate();
       if ("state" in where) return { ok: false, status: 0, connection: where };
       return send(where, method, m[1], m[2] === undefined ? undefined : { message: m[2] }, body);
+    },
+
+    async clipPart(key, from) {
+      if (!CLIP_KEY.test(key)) return { ok: false, status: 400, body: { error: "not_in_contract" } };
+      const where = await locate();
+      if ("state" in where) return { ok: false, status: 0, connection: where };
+      return send(where, "GET", `/frame/clip/${key}/part`, { from: String(from) }, undefined, slowReadTimeoutMs);
     },
 
     async request(req) {
