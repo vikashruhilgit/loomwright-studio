@@ -309,7 +309,7 @@ export function List<T extends ListItem>({
               <>
                 <Bar className={skeletonKind === "crew" ? "list-skeleton-avatar" : "list-skeleton-dot"} />
                 <span className="list-skeleton-lines">
-                  {/* The sidebar's rows stay still: its ground is the window's own vibrancy, so a twist has no colour to cut to. */}
+                  {/* The sidebar's rows stay still: they stand on the page's own ground, not on a surface for a twist to cut to. */}
                   {skeletonKind === "data" ? <Bar className="list-skeleton-bar" move={index} /> : <Bar className="list-skeleton-bar" />}
                   <Bar className="list-skeleton-bar list-skeleton-bar-short" />
                 </span>

@@ -3,15 +3,15 @@
   body{margin:0;padding:16px;background:var(--ground);font-family:var(--font-sans);color:var(--ink);font-size:13px;line-height:18px}
   .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px 16px;max-width:720px}
   label{display:block;font-size:11px;line-height:14px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-tertiary);margin-bottom:4px}
-  .field{display:flex;align-items:center;gap:8px;height:var(--control-height);padding:0 10px;border-radius:var(--radius-sm);background:var(--surface);border:1px solid var(--border);color:var(--ink)}
-  .field:focus-within{background:var(--surface);border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}
+  .field{display:flex;align-items:center;gap:8px;height:var(--control-height);padding:0 10px;border-radius:var(--radius-sm);background:var(--field);border:1px solid var(--edge);border-bottom-color:var(--border);box-shadow:var(--shadow-well);color:var(--ink)}
+  .field:focus-within{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}
   .field input,.field select{flex:1;min-width:0;border:0;background:transparent;font:inherit;color:inherit;outline:0}
   .field input::placeholder{color:var(--ink-tertiary)}
-  .field.err{border-color:var(--danger);background:var(--surface)}
+  .field.err{border-color:var(--danger)}
   .hint{margin-top:4px;font-size:11px;line-height:14px;color:var(--ink-tertiary)}
   .hint.err{color:var(--danger)}
-  .kbd{font-family:var(--font-mono);font-size:11px;padding:1px 4px;border-radius:var(--radius-xs);background:var(--surface);border:1px solid var(--hairline);color:var(--ink-tertiary)}
-  .composer{grid-column:1/-1;display:flex;align-items:flex-end;gap:8px;padding:8px 8px 8px 12px;border-radius:var(--radius-md);background:var(--surface);border:1px solid var(--hairline);box-shadow:var(--shadow-1)}
+  .kbd{font-family:var(--font-mono);font-size:11px;padding:1px 4px;border-radius:var(--radius-xs);background:var(--surface);border:1px solid var(--edge);color:var(--ink-tertiary)}
+  .composer{grid-column:1/-1;display:flex;align-items:flex-end;gap:8px;padding:8px 8px 8px 12px;border-radius:var(--radius-lg);background:var(--surface-raised);border:1px solid var(--edge);box-shadow:var(--shadow-2)}
   .composer textarea{flex:1;border:0;background:transparent;font:inherit;font-size:14px;line-height:21px;color:var(--ink);resize:none;outline:0;min-height:42px}
   .composer textarea::placeholder{color:var(--ink-tertiary)}
   .send{height:28px;padding:0 10px;border-radius:var(--radius-sm);border:0;background:var(--accent);color:var(--on-accent);font:inherit;font-weight:500;display:inline-flex;align-items:center;gap:6px}
