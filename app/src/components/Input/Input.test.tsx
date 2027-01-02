@@ -84,9 +84,9 @@ describe("TextField", () => {
     expect(input.getAttribute("placeholder")).toBe("Agent, task or PR…");
   });
 
-  it("rests on surface with a visible border edge and swaps it for an accent edge on focus", () => {
-    expect(rule(".field")).toMatch(/background:\s*var\(--surface\)/);
-    expect(rule(".field")).toMatch(/border:\s*1px solid var\(--border\)/);
+  it("rests sunken with a visible line along its bottom and swaps it for an accent edge on focus", () => {
+    expect(rule(".field")).toMatch(/background:\s*var\(--field\)/);
+    expect(rule(".field")).toMatch(/border-bottom-color:\s*var\(--border\)/);
     expect(rule(".field:focus-within")).toMatch(/border-color:\s*var\(--accent\)/);
   });
 
@@ -295,7 +295,7 @@ describe("Composer", () => {
     expect(body).toMatch(/min-height:\s*var\(--type-chat-line\)/);
     expect(body).toMatch(/resize:\s*none/);
     expect(body).toMatch(/border:\s*0/);
-    expect(rule(".composer")).toMatch(/background:\s*var\(--surface\)/);
+    expect(rule(".composer")).toMatch(/background:\s*var\(--surface-raised\)/);
   });
 });
 

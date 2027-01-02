@@ -1,4 +1,5 @@
-/* Frame (D338), to the start screen the owner chose on 2027-01-01. Colour, type and radii come only from tokens.css. */
+/* Frame (D338), to the start screen the owner chose on 2027-01-01. Colour, type and radii come only from tokens.css.
+   Depth is shadow, not outline (D343). A picture's unseen edge is an `outline` inside it, so that no line of ground shows around it. */
 .frame-page {
   box-sizing: border-box;
   height: 100%;
@@ -12,6 +13,10 @@
 .frame-page p,
 .frame-page h2 {
   margin: 0;
+}
+/* Over the big frame's shadow, which would lie on the words. */
+.frame-page > :not(.frame-hang) {
+  position: relative;
 }
 .frame-page img {
   display: block;
@@ -40,6 +45,7 @@
   width: calc(min(100cqw, 100cqh * var(--frame-ratio)) - 12px);
   padding: 12px;
   border-radius: 4px;
+  outline: 1px solid var(--edge);
   background: var(--surface-raised);
   box-shadow: var(--shadow-3);
   transition:
@@ -68,6 +74,7 @@
   z-index: -1;
   padding: 12px;
   border-radius: 4px;
+  outline: 1px solid var(--edge);
   background: var(--surface-raised);
   box-shadow: var(--shadow-2);
   transform: translateX(-42%) rotate(-5deg) scale(0.86);
@@ -106,7 +113,8 @@
   color: var(--ink);
 }
 .frame-kinds button[aria-pressed="true"] {
-  background: var(--accent-soft);
+  background: var(--key);
+  box-shadow: var(--shadow-key);
   color: var(--accent);
   font-weight: 600;
 }
@@ -125,8 +133,10 @@
   overflow: hidden;
   width: 55px;
   height: 37px;
-  border: 2px solid currentColor;
+  border: 2px solid var(--key);
   border-radius: 5px;
+  outline: 1px solid var(--edge);
+  box-shadow: var(--shadow-key);
 }
 .frame-kinds [data-kind="reel"] span {
   width: 28px;
@@ -135,8 +145,7 @@
 .frame-kinds [data-kind="film"] span {
   width: 69px;
   height: 32px;
-  border-block-width: 4px;
-  border-block-style: dashed;
+  border-block: 4px dashed var(--ink-secondary);
 }
 .frame-kinds [data-kind="series"] span {
   width: 37px;
@@ -144,8 +153,10 @@
   margin-right: 5px;
   overflow: visible;
   box-shadow:
-    5px -4px 0 -1px var(--ground),
-    5px -4px 0 0 currentColor;
+    var(--shadow-key),
+    5px -4px 0 -1px var(--key),
+    5px -4px 0 0 var(--edge),
+    5px -4px 3px -1px color-mix(in srgb, black 32%, transparent);
 }
 
 /* Whether Frame is here, and its install. */
@@ -159,9 +170,10 @@
   align-items: center;
   gap: var(--space-5);
   padding: var(--space-4) var(--space-5);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-lg);
   background: var(--surface);
+  box-shadow: var(--shadow-1);
   text-align: start;
 }
 .frame-add > div {
@@ -271,7 +283,8 @@
   background: var(--surface-sunken);
 }
 .frame-library > nav button[aria-pressed="true"] {
-  background: var(--accent-soft);
+  background: var(--key);
+  box-shadow: var(--shadow-key);
   color: var(--accent);
   font-weight: 600;
 }
@@ -323,7 +336,10 @@
   padding: 0;
   border: 0;
   border-radius: 10px;
-  background: var(--surface-sunken);
+  outline: 1px solid var(--edge);
+  outline-offset: -1px;
+  background: var(--surface);
+  box-shadow: var(--shadow-1);
   color: var(--ink);
   font: inherit;
   text-align: start;
@@ -344,12 +360,23 @@
   background: linear-gradient(transparent, color-mix(in srgb, black 78%, transparent));
 }
 button.frame-tile-art:hover {
-  box-shadow: 0 0 0 2px var(--accent);
+  box-shadow: var(--shadow-lift);
 }
+/* A film or a series is a stack: one more sheet shows behind it. */
 .frame-tile[data-project] .frame-tile-art {
   box-shadow:
-    4px -4px 0 -1px var(--surface-sunken),
-    4px -4px 0 0 var(--border);
+    var(--shadow-1),
+    5px -5px 0 -1px var(--key),
+    5px -5px 0 0 var(--edge),
+    5px -5px 4px -1px color-mix(in srgb, black 32%, transparent);
+}
+/* It waits on the owner, as its "Your turn" says: Studio's amber bar, over the picture. */
+.frame-tile-art:has(em)::before {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  background: var(--waits-bar);
 }
 .frame-tile-art > i {
   position: absolute;
@@ -363,7 +390,7 @@ button.frame-tile-art:hover {
   height: 30px;
 }
 .frame-tile-art:has(> img) > i {
-  inset: 8px auto auto 8px;
+  inset: 10px auto auto 16px;
   width: 28px;
   height: 28px;
   border-radius: var(--radius-md);
@@ -377,7 +404,7 @@ button.frame-tile-art:hover {
 .frame-tile-art > span:not(.frame-spot) {
   position: absolute;
   z-index: 1;
-  inset: auto 12px 10px;
+  inset: auto 12px 10px 16px;
   display: flex;
   flex-direction: column;
 }
@@ -469,6 +496,14 @@ button.frame-tile-art:hover {
   background: var(--attention-soft);
   color: var(--attention);
 }
+/* One with a press waits on the owner; the others only tell. */
+.frame-thing-note:has(button) {
+  padding-left: 18px;
+  border: 1px solid var(--edge);
+  background: var(--waits);
+  box-shadow: var(--shadow-1);
+  color: var(--ink);
+}
 .frame-stage {
   position: relative;
   flex: 1;
@@ -482,6 +517,7 @@ button.frame-tile-art:hover {
   max-height: 100%;
   min-height: 0;
   border-radius: 10px;
+  outline: 1px solid var(--edge);
   box-shadow: var(--shadow-2);
 }
 .frame-stage > p {
@@ -497,6 +533,7 @@ button.frame-tile-art:hover {
   max-height: calc(100% - 2 * var(--space-3));
   overflow: auto;
   padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-lg);
   background: var(--surface-raised);
   box-shadow: var(--shadow-3);
@@ -570,7 +607,10 @@ button.frame-tile-art:hover {
   overflow: hidden;
   border: 0;
   border-radius: var(--radius-md);
-  background: var(--surface-sunken);
+  outline: 1px solid var(--edge);
+  outline-offset: -1px;
+  background: var(--surface);
+  box-shadow: var(--shadow-key);
 }
 .frame-strip img {
   display: block;
@@ -637,6 +677,12 @@ button.frame-tile-art:hover {
   box-shadow: 0 1px 4px color-mix(in srgb, black 40%, transparent);
   opacity: 0;
   transition: opacity var(--duration-fast) var(--ease-standard);
+}
+/* With no picture under it, a box not yet ticked is drawn as everywhere. */
+.frame-tile:not(:has(img)) .frame-check:not(:checked) {
+  border-color: var(--border);
+  background: var(--field);
+  box-shadow: none;
 }
 /* A larger spot to press than what is drawn. */
 .frame-check::before {
@@ -705,6 +751,7 @@ button.frame-tile-art:hover {
 .frame-bar,
 .frame-left,
 .frame-folders {
+  border: 1px solid var(--edge);
   background: color-mix(in srgb, var(--surface-raised) 84%, transparent);
   backdrop-filter: blur(30px) saturate(1.5);
   box-shadow: var(--shadow-3);
@@ -888,7 +935,7 @@ button.frame-tile-art:hover {
 /* The idea box (D341). */
 .frame-ask {
   display: flex;
-  border: 1px solid var(--border);
+  border: 1px solid var(--edge);
   align-items: flex-end;
   gap: var(--space-2);
   margin-bottom: var(--space-2);
@@ -925,10 +972,14 @@ button.frame-tile-art:hover {
   box-sizing: border-box;
   position: relative;
   isolation: isolate;
-  min-height: 100%;
+  min-height: calc(100% - var(--dock-gap));
+  margin: 0 var(--dock-gap) var(--dock-gap) 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-1);
+  outline: 1px solid var(--edge);
   background: black;
   color: white;
 }
@@ -1104,9 +1155,12 @@ button.frame-tile-art:hover {
   overflow: hidden;
   border-radius: 14px;
   background: linear-gradient(135deg, color-mix(in srgb, white 24%, transparent), color-mix(in srgb, white 7%, transparent) 45%, color-mix(in srgb, white 14%, transparent));
+  outline: 1px solid var(--edge);
+  outline-offset: -1px;
   box-shadow:
-    inset 0 0 0 1px color-mix(in srgb, white 32%, transparent),
-    0 24px 60px color-mix(in srgb, black 35%, transparent);
+    inset 0 1px 0 color-mix(in srgb, white 42%, transparent),
+    0 2px 6px color-mix(in srgb, black 28%, transparent),
+    0 24px 48px -8px color-mix(in srgb, black 55%, transparent);
   transition:
     width 0.5s var(--ease-standard),
     height 0.5s var(--ease-standard);
@@ -1143,7 +1197,9 @@ button.frame-tile-art:hover {
   letter-spacing: -0.03em;
 }
 .frame-pane:has(.frame-title-input) {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, white 60%, transparent);
+  box-shadow:
+    inset 0 -2px 0 color-mix(in srgb, white 60%, transparent),
+    0 24px 48px -8px color-mix(in srgb, black 55%, transparent);
 }
 .frame-pane:has(.frame-title-input:focus) {
   box-shadow: inset 0 0 0 2px white;
@@ -1163,9 +1219,14 @@ button.frame-tile-art:hover {
   padding: 8px;
   border-radius: 24px;
   background: color-mix(in srgb, black 62%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, white 13%, transparent);
+  outline: 1px solid var(--edge);
+  outline-offset: -1px;
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, white 16%, transparent),
+    0 18px 40px -10px color-mix(in srgb, black 70%, transparent);
 }
 .frame-dock:has(> :only-child) {
+  outline: 0;
   background: none;
   box-shadow: none;
 }
@@ -1230,6 +1291,8 @@ button.frame-tile-art:hover {
   padding: 0 var(--space-5);
   border: 0;
   border-radius: 17px;
+  outline: 1px solid var(--edge);
+  outline-offset: -1px;
   background: var(--accent);
   color: var(--on-accent);
   font: 600 15px/20px var(--font-sans);
@@ -1264,5 +1327,22 @@ button.frame-tile-art:hover {
   .frame-pane {
     animation: none;
     transition: none;
+  }
+}
+/* A low window: less air around what hangs there, so the press is nearer. */
+@media (max-height: 640px) {
+  .frame-hung {
+    min-height: 180px;
+    margin-block: var(--space-2);
+  }
+  .frame-dock {
+    margin-block: var(--space-2) var(--space-3);
+  }
+}
+/* A Windows contrast theme gives the words of a chosen thing its own colour, which needs its own ground over a picture. */
+@media (forced-colors: active) {
+  .frame-tile-art[aria-pressed="true"]:has(> img) > span:not(.frame-spot),
+  .frame-strip button[aria-pressed="true"] > span:not(.frame-spot) {
+    background: Highlight !important;
   }
 }

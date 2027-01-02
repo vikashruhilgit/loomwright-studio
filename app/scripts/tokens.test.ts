@@ -31,7 +31,8 @@ describe("tokens.css", () => {
         expect(light).toContain(`--${name}: ${l};`);
         expect(dark).toContain(`--${name}: ${d};`);
       } else {
-        expect(light).toContain(`--${name}: var(--`);
+        // The unseen edge is the one colour that is the same in both (D343's `prefers-contrast` gives it back).
+        expect(light).toContain(name === "edge" ? "--edge: transparent;" : `--${name}: var(--`);
       }
     }
     for (const line of ["--sidebar-width: 240px;", "--titlebar-height: 52px;", "--inspector-width: 320px;", "--list-pane-width: 360px;"]) {

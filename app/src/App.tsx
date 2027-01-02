@@ -1,5 +1,5 @@
 // The window's shell: the approved layout (DESIGN.md "What the mockups commit
-// phase 5 to"): a `--sidebar-width` vibrancy sidebar (`shell/Sidebar.tsx`), a
+// phase 5 to"): a `--sidebar-width` sidebar (`shell/Sidebar.tsx`), a
 // `--titlebar-height` title bar (`shell/Titlebar.tsx`), and the main column,
 // routing to one screen per item. Screens are discovered from
 // `src/screens/<id>/index.tsx`, so no item edits this file. `shell/KeyboardHost.tsx` mounts the ⌘ keys, the

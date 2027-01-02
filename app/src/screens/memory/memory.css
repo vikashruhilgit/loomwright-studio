@@ -66,7 +66,6 @@
   overflow: auto;
   /* Reserve the scrollbar's width up front so a file added by an event never narrows the rows already shown (AC11). */
   scrollbar-gutter: stable;
-  border-right: 1px solid var(--hairline);
 }
 /* hk-1: "Show archived" filters the tree. Off, an archived crew member's folder is left out. */
 .memory-archived-toggle {
@@ -264,10 +263,11 @@
   padding: 0;
   list-style: none;
   overflow: hidden;
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-md);
   background: var(--surface);
   color: var(--ink);
+  box-shadow: var(--shadow-1);
 }
 .memory-box > li {
   display: flex;
@@ -321,7 +321,7 @@
 .memory-src {
   margin: 0;
   padding: var(--space-3);
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-md);
   background: var(--surface);
   color: var(--ink);
@@ -331,6 +331,7 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   user-select: text;
+  box-shadow: var(--shadow-1);
 }
 .memory-src-current {
   border-color: var(--accent);
@@ -377,9 +378,10 @@
   flex-direction: column;
   gap: var(--space-2);
   padding: var(--space-3);
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-md);
   background: var(--surface);
+  box-shadow: var(--shadow-1);
 }
 .memory-skel i:nth-child(2) {
   width: 70%;
@@ -421,9 +423,9 @@
   max-width: 480px;
   margin: auto;
   padding: var(--space-5);
-  border: 1px solid var(--danger);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-md);
-  background: var(--surface);
+  background: var(--danger-soft);
   text-align: left;
 }
 .memory-fail-title {
@@ -453,14 +455,15 @@
 .memory-field {
   display: flex;
   padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--border);
+  border: 1px solid var(--edge);
+  border-bottom-color: var(--border);
   border-radius: var(--radius-sm);
-  background: var(--surface);
+  background: var(--field);
   transition: background var(--duration-instant) var(--ease-standard), border-color var(--duration-instant) var(--ease-standard);
+  box-shadow: var(--shadow-well);
 }
 .memory-field:focus-within {
   border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-soft);
 }
 .memory-textarea {
   flex: 1;
@@ -482,9 +485,12 @@
   min-height: 0;
   padding: var(--space-5);
   overflow: auto;
-  border-left: 1px solid var(--hairline);
   background: var(--surface);
   color: var(--ink);
+  border: 1px solid var(--edge);
+  box-shadow: var(--shadow-1);
+  margin: 0 var(--dock-gap) var(--dock-gap) 0;
+  border-radius: var(--radius-lg);
 }
 .memory-inspector .memory-cap {
   margin: 0;

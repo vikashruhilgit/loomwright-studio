@@ -225,9 +225,10 @@
   min-height: calc(var(--type-body-line) + var(--type-caption-line) + var(--space-4) + 2px);
   padding: var(--space-1) var(--space-3);
   overflow: hidden;
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-md);
   background: var(--surface);
+  box-shadow: var(--shadow-1);
 }
 
 /* The list with its switches. */
@@ -378,9 +379,9 @@
   max-width: 480px;
   margin: var(--space-6) auto;
   padding: var(--space-5);
-  border: 1px solid var(--danger);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-md);
-  background: var(--surface);
+  background: var(--danger-soft);
 }
 .schedules-fail-head {
   display: flex;
@@ -403,9 +404,10 @@
   flex-direction: column;
   gap: var(--space-2);
   padding: var(--space-3);
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-md);
   background: var(--surface);
+  box-shadow: var(--shadow-1);
 }
 .schedules-skel i:nth-child(2) {
   width: 70%;

@@ -80,13 +80,13 @@ describe("CountPill", () => {
 });
 
 describe("Chip, Kbd and Mono", () => {
-  it("chip takes an avatar slot and a label on surface with a hairline edge", () => {
+  it("chip takes an avatar slot and a label on a sunken ground, with no outline", () => {
     render(<Chip avatar={<span role="img" aria-label="Mason · idle" />}>Mason</Chip>);
     expect(screen.getByRole("img", { name: "Mason · idle" })).toBeTruthy();
     expect(screen.getByText("Mason").closest(".chip")).toBeTruthy();
     const rule = /\.chip\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
-    expect(rule).toMatch(/background:\s*var\(--surface\)/);
-    expect(rule).toMatch(/border:\s*1px solid var\(--hairline\)/);
+    expect(rule).toMatch(/background:\s*var\(--surface-sunken\)/);
+    expect(rule).toMatch(/border:\s*1px solid var\(--edge\)/);
   });
 
   it("chip renders without an avatar (a linked PR or ticket)", () => {

@@ -1,4 +1,4 @@
-Buttons trigger one action and say exactly what it does. Four variants: `primary` (`accent` fill, `on-accent` text), `secondary` (`surface` with a `border` edge), `ghost` (no edge, `ink-secondary` until hover) and `danger` (`danger` text and edge, `danger-soft` on hover). Two sizes: 32px standalone (`control-height`) and 28px inside rows (`row-height`).
+Buttons trigger one action and say exactly what it does. Four variants: `primary` (`accent` fill, `on-accent` text), `secondary` (a raised `key` with `shadow-key`), `ghost` (no edge, `ink-secondary` until hover) and `danger` (`danger` text on `danger-soft`, raised on hover). Two sizes: 32px standalone (`control-height`) and 28px inside rows (`row-height`).
 
 **Use:** one `primary` per view, and it is the action the kernel is waiting for (Enable, Allow once, Send). `secondary` for the alternative. `ghost` for tertiary actions in toolbars and rows. `danger` only for Kill, Deny and Delete; Kill always opens a confirm dialog.
 

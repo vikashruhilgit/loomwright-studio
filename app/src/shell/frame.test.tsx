@@ -275,8 +275,7 @@ describe("the bottom bar and the sidebar", () => {
 
 // WCAG 2.1 AA for the frame's text (AC6): each rule below really declares the token it is listed with (so a changed
 // colour turns this red whatever its ratio), and the pair is at least 4.5:1 in the light and the dark theme, from
-// `tokens.css`. The sidebar is translucent over the window's vibrancy, so its text is checked against the opaque
-// `ground`, the lightest (light) and darkest (dark) thing it can sit on; no new colour is introduced.
+// `tokens.css`. The sidebar is the same surface as the page, `ground`.
 describe("the frame's contrast", () => {
   // The token parsing and ratio of `styles/test-support.ts`, in brief: that module reads `tokens.css` through `new URL(..., import.meta.url)`,
   // which Node's `readFileSync` refuses under this file's jsdom environment (the DOM needs it), so the same few lines are repeated here.
@@ -321,18 +320,18 @@ describe("the frame's contrast", () => {
   const TEXT: readonly (readonly [string, string, string, string, string])[] = [
     [APP_CSS, ".nav-item", "ink-secondary", "ground", "an entry at rest"],
     [APP_CSS, ".nav-item:hover", "ink", "surface-sunken", "an entry under the pointer"],
-    [APP_CSS, ".nav-item.selected", "accent", "accent-soft", "the current entry"],
+    [APP_CSS, ".nav-item.selected", "accent", "key", "the current entry"],
     [APP_CSS, ".nav-key", "ink-tertiary", "ground", "an entry's shortcut"],
-    [APP_CSS, ".nav-item.selected .nav-key", "accent", "accent-soft", "the current entry's shortcut"],
-    [APP_CSS, ".dock-health", "ink-tertiary", "surface", "the system health icon"],
-    [APP_CSS, ".dock-btn", "ink-secondary", "surface", "a bottom-bar icon"],
+    [APP_CSS, ".nav-item.selected .nav-key", "accent", "key", "the current entry's shortcut"],
+    [APP_CSS, ".dock-health", "ink-tertiary", "surface-raised", "the system health icon"],
+    [APP_CSS, ".dock-btn", "ink-secondary", "surface-raised", "a bottom-bar icon"],
     [TALK_CSS, ".dock-wright[data-lit]", "accent", "accent-soft", "Wright in the bottom bar during a talk"],
     [APP_CSS, ".titlebar-subtitle", "ink-tertiary", "ground", "the count line in the bar"],
     [CHAT_CSS, ".chat-crew-name", "ink", "ground", "a crew member's name"],
     [CHAT_CSS, ".chat-crew-last", "ink-tertiary", "ground", "a crew member's last line"],
-    [CHAT_CSS, ".chat-crew-row.selected .chat-crew-last", "ink-secondary", "accent-soft", "the last line in the current thread's row"],
-    [CHAT_CSS, ".chat-crew-row.selected .chat-crew-off", "ink-secondary", "accent-soft", "the word off in the current thread's row"],
-    [CHAT_CSS, ".chat-crew-row.selected .chat-crew-id", "ink-secondary", "accent-soft", "the shared-name id in the current thread's row"],
+    [CHAT_CSS, ".chat-crew-row.selected .chat-crew-last", "ink-secondary", "key", "the last line in the current thread's row"],
+    [CHAT_CSS, ".chat-crew-row.selected .chat-crew-off", "ink-secondary", "key", "the word off in the current thread's row"],
+    [CHAT_CSS, ".chat-crew-row.selected .chat-crew-id", "ink-secondary", "key", "the shared-name id in the current thread's row"],
   ];
 
   it.each(TEXT.map((row) => [row[1], row[4], ...row] as const))("%s (%s) declares its token and is at least 4.5:1 in both themes", (_selector, _what, css, selector, fg, bg) => {

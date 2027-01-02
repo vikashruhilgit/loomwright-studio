@@ -67,6 +67,7 @@
   padding: var(--space-5);
   border-radius: var(--radius-lg);
   background: var(--surface-raised);
+  border: 1px solid var(--edge);
   box-shadow: var(--shadow-3);
 }
 .talk-problem h2 {
@@ -103,7 +104,7 @@
     animation: talk-moved 140ms var(--ease-standard) 1;
   }
   .talk-strip[data-dragged] {
-    transform: translateY(min(var(--talk-drag, 0px), var(--row-height)));
+    transform: translateY(min(var(--talk-drag, 0px), calc(var(--dock-height) + var(--dock-gap))));
   }
 }
 @keyframes talk-moved {
@@ -131,9 +132,12 @@
   --talk-from: var(--row-height);
   gap: var(--space-3);
   min-height: 44px;
+  margin: 0 10px var(--space-2);
   padding: 0 var(--space-3);
-  border-top: 1px solid var(--hairline);
-  background: var(--surface);
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-2);
 }
 .talk-row[data-tone="danger"] {
   background: var(--danger-soft);

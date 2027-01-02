@@ -83,9 +83,10 @@
 .wset-card {
   padding: 0;
   list-style: none;
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-md);
   background: var(--surface);
+  box-shadow: var(--shadow-1);
 }
 .wset-row {
   display: grid;
@@ -204,6 +205,8 @@
   padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-md);
   background: var(--danger-soft);
+  outline: 1px solid var(--edge);
+  outline-offset: -1px;
 }
 .wset-fail > p {
   flex: 1;
@@ -216,6 +219,8 @@
   padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-md);
   background: var(--attention-soft);
+  outline: 1px solid var(--edge);
+  outline-offset: -1px;
 }
 
 .wset-acts {

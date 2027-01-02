@@ -56,9 +56,9 @@
 .suggested-other {
   max-width: 100%;
   padding: 5px var(--space-3);
-  border: 1px solid var(--border);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-sm);
-  background: var(--surface);
+  background: var(--key);
   color: var(--ink);
   font-family: var(--type-body-family);
   font-size: var(--type-body-size);
@@ -66,9 +66,10 @@
   text-align: left;
   overflow-wrap: anywhere;
   cursor: pointer;
+  box-shadow: var(--shadow-key);
 }
 .suggested-other:hover {
-  background: var(--surface-sunken);
+  background: var(--key-hover);
 }
 .suggested-other:focus-visible {
   outline: 2px solid var(--focus);

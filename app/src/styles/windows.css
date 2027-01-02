@@ -1,10 +1,6 @@
 /* What only Windows needs. Its rules hang on `data-platform="windows"` (`main.tsx`) or on a contrast theme, which only
    Windows gives a page (`forced-colors`), so the Mac's screens never match one. */
 
-/* No see-through window there: the sidebar stands on the window's own ground. */
-:root[data-platform="windows"] {
-  --sidebar: var(--ground);
-}
 /* Windows' own minimise, maximise and close buttons sit over the end of the bar; it says how wide they are. */
 :root[data-platform="windows"] .titlebar {
   padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, calc(100vw - 138px)) + var(--space-3));

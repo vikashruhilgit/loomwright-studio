@@ -22,7 +22,7 @@
 - **Target quality bar:** Linear or Raycast.
 - **Keyboard-first:** a ⌘K command palette; every action reachable without the mouse.
 - **Live without jank:** streaming session output and new approvals appear without layout shift.
-- **Native macOS feel:** vibrancy, menu-bar presence, native notifications, windows that restore where they were.
+- **Native macOS feel:** menu-bar presence, native notifications, windows that restore where they were.
 - **Accessibility:** WCAG 2.1 AA, including contrast in both themes and full screen-reader labels.
 - **Every state designed:** empty, loading, error and "waiting on you" states are designed, never left as defaults.
 - **Honest status:** a task or session never shows green unless the kernel has verified it.

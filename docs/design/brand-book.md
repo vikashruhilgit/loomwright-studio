@@ -15,9 +15,10 @@ The desktop app for Wright, an always-available partner that owns your work queu
 
 Cool slate neutrals with an indigo accent, the colour of dyed warp thread. Light is the primary theme. Dark is drawn separately: surfaces lift by a step (`surface` above `ground`, `surface-raised` above that) rather than by inverting.
 
-- Paint the window `ground`; panels, cards and rows `surface`; anything that floats `surface-raised` with `shadow-2` or `shadow-3`.
+- Paint the window `ground`, the sidebar and the title bar with it; cards and lists `surface` with `shadow-1`; anything that floats `surface-raised` with `shadow-2` or `shadow-3`.
 - Text: `ink` for subjects, `ink-secondary` for descriptions, `ink-tertiary` for meta. All three hold 4.5:1 on `ground`, `surface` and `surface-sunken` in both themes.
-- Separate with `hairline`. Use `border` only where the edge carries meaning (inputs, outline buttons, unchecked controls): it holds 3:1.
+- Nothing decorative has an outline (D343). `hairline` only between rows of one list. `border` only where the edge carries meaning (the line along the bottom of a field, unchecked controls): it holds 3:1. A raised thing, a button and a field have an `edge`, which is not drawn until the computer asks for more contrast.
+- `waits` is the background of a card that waits on the owner: a slim amber bar (`attention-edge`) with round ends just inside the left edge, a little shorter than the card. It is a soft touch, not an alarm. Every such card uses this one value, no other card does, and words beside it say that it waits.
 - `accent` is the only brand colour and it does one job at a time: the primary action, the selected item, the focus ring, the working mark. A screen never has two primary buttons.
 - Semantic colours are separate from the accent and each maps to one kernel state or one verified outcome: `ok` (verified good), `attention` (waiting on you), `danger` (failed, denied, killed, the kill switch), `parked` (paused at cap). `working` is an alias of `accent`; `idle` is an alias of `ink-tertiary`.
 - **Identity is not state.** Agents are told apart by the `crew-*` palette (teal, berry, sky, olive, slate), each 3:1+ on every ground in both themes and at least 21° of hue from every semantic colour. Wright alone wears `accent`. A semantic colour never identifies an agent, so a colour on an avatar never has to be read two ways.
@@ -40,13 +41,24 @@ The system font: SF Pro through `-apple-system`, SF Mono through `ui-monospace`.
 
 A 4px grid. Rows are `row-height` (28px); standalone controls `control-height` (32px). Card padding `space-4`; dialog and inspector padding `space-5`; the main column `space-6`.
 
-Radii are small: `radius-sm` on controls, `radius-md` on cards and bubbles, `radius-lg` only on floating surfaces and dialogs, `radius-full` on dots and avatars. Elevation is borders first; shadows only on what floats, and every shadow includes a 1px ring.
+Corners are soft, larger the higher a thing stands: `radius-sm` on controls, `radius-md` on cards and bubbles, `radius-lg` on what floats and on dialogs, `radius-full` on dots and avatars.
+
+**Height says what a thing is (D343), not an outline.**
+
+| Level | What | Ground and shadow |
+|---|---|---|
+| Page | The window, the sidebar, the title bar | `ground`, none |
+| Raised | Cards, lists, chat bubbles. One that can be pressed lifts under the pointer | `surface`, `shadow-1` (`shadow-lift`) |
+| Floating | The bottom bar, the message box, menus, toasts | `surface-raised`, `shadow-2` |
+| Over everything | The ⌘K palette, dialogs | `surface-raised`, `shadow-3` |
+
+A raised thing never holds another raised thing: a part set apart inside it is `inset`, or `surface-sunken` for code and logs. Something to press is a `key` with `shadow-key`. A place to type sinks in: `field` with `shadow-well`, and its `border` line.
 
 ## Layout
 
-The window is three columns: a vibrancy **sidebar** (`sidebar-width`, `sidebar` tint over `backdrop-filter: blur(24px) saturate(1.4)`), the **main** column on `ground`, and an optional **inspector** (`inspector-width`) on `surface`, used on Team. Approvals and Sessions instead split the main column into a list pane (`list-pane-width`) and the detail or live log. The **title bar** is `titlebar-height` with the traffic lights inset (Electron `titleBarStyle: 'hiddenInset'`, `trafficLightPosition: {x: 16, y: 18}`) and is fully draggable. Windows restore their last position and size.
+The window is three columns: a **sidebar** (`sidebar-width`) and the **main** column, both on `ground` with no line between them, and an optional **inspector** (`inspector-width`) on `surface`, used on Team. Approvals and Sessions instead split the main column into a list pane (`list-pane-width`) and the detail or live log. The **title bar** is `titlebar-height` with the traffic lights inset (Electron `titleBarStyle: 'hiddenInset'`, `trafficLightPosition: {x: 16, y: 18}`) and is fully draggable. Windows restore their last position and size.
 
-The sidebar is two groups. First the screens: **Chat** (always your thread with Wright), **Team** (configure the crew), **Approvals** (count pill in `attention` when something is waiting), **Sessions**. Then **Crew**: one row per specialist, each its own thread, with presence (see below). Wright never appears under Crew, so there is exactly one place to talk to each agent. The selected item is `accent-soft` with `accent` text.
+The sidebar is two groups. First the screens: **Chat** (always your thread with Wright), **Team** (configure the crew), **Approvals** (count pill in `attention` when something is waiting), **Sessions**. Then **Crew**: one row per specialist, each its own thread, with presence (see below). Wright never appears under Crew, so there is exactly one place to talk to each agent. The selected item is a raised `key` with `accent` text.
 
 ## Presence and the transcript
 

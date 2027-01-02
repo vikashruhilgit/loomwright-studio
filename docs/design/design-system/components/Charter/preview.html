@@ -1,21 +1,21 @@
 <!-- @dsCard group="Chat" height=330 subtitle="A crew member Wright drafted from one sentence, before it exists" -->
 <style>
   body{margin:0;padding:16px;background:var(--ground);font-family:var(--font-sans);color:var(--ink);font-size:13px;line-height:18px}
-  .draft{max-width:560px;border:1px solid var(--hairline);border-radius:var(--radius-md);overflow:hidden;background:var(--ground)}
-  .h{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--hairline);background:var(--surface)}
+  .draft{max-width:560px;border:1px solid var(--edge);border-radius:var(--radius-md);overflow:hidden;background:var(--surface);box-shadow:var(--shadow-1)}
+  .h{display:flex;align-items:center;gap:8px;padding:8px 12px}
   .h b{font-weight:600}.prop{color:var(--ink-tertiary);font-size:11px;margin-left:4px}
   .badge{height:20px;padding:0 8px;border-radius:var(--radius-xs);font-size:11px;line-height:20px;font-weight:500;background:var(--surface-sunken);color:var(--ink-secondary)}
   .badge.att{background:var(--attention-soft);color:var(--attention);font-weight:600;height:16px;line-height:16px;padding:0 6px}
   .kv{display:grid;grid-template-columns:96px 1fr;gap:4px 12px;padding:10px 12px;margin:0}
   dt{color:var(--ink-tertiary);font-size:11px;line-height:18px;font-weight:600;letter-spacing:.06em;text-transform:uppercase}dd{margin:0}
-  .chip{display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 8px;border-radius:var(--radius-sm);background:var(--surface);border:1px solid var(--hairline);font-size:12px}
+  .chip{display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 8px;border-radius:var(--radius-sm);background:var(--surface-sunken);border:1px solid var(--edge);font-size:12px}
   .dot{width:8px;height:8px;border-radius:50%;background:var(--ok)}
-  .dry{padding:8px 12px;border-top:1px solid var(--hairline);font-family:var(--font-mono);font-size:12px;line-height:18px;color:var(--ink-secondary);background:var(--surface-sunken)}.dry .l{color:var(--ink-tertiary)}
-  .acts{display:flex;gap:8px;align-items:center;padding:8px 12px;border-top:1px solid var(--hairline);background:var(--surface)}
-  .btn{height:28px;padding:0 10px;border-radius:var(--radius-sm);border:1px solid transparent;font:inherit;font-size:12px;font-weight:500;display:inline-flex;align-items:center;gap:6px;background:var(--surface);color:var(--ink)}
-  .pri{background:var(--accent);color:var(--on-accent)}.sec{border-color:var(--border)}
+  .dry{padding:8px 12px;font-family:var(--font-mono);font-size:12px;line-height:18px;color:var(--ink-secondary);background:var(--surface-sunken)}.dry .l{color:var(--ink-tertiary)}
+  .acts{display:flex;gap:8px;align-items:center;padding:8px 12px}
+  .btn{height:28px;padding:0 10px;border-radius:var(--radius-sm);border:1px solid var(--edge);font:inherit;font-size:12px;font-weight:500;display:inline-flex;align-items:center;gap:6px;background:var(--surface);color:var(--ink)}
+  .pri{background:var(--accent);color:var(--on-accent);box-shadow:var(--shadow-primary)}.sec{background:var(--key);box-shadow:var(--shadow-key)}
   .kbd{font-family:var(--font-mono);font-size:11px;padding:1px 4px;border-radius:4px;background:#ffffff33}.sec .kbd{background:var(--surface-sunken);color:var(--ink-tertiary)}
-  .shapes{display:flex;gap:4px;margin-left:auto}.shapes i{width:26px;height:26px;border-radius:4px;border:1px solid var(--hairline);display:grid;place-items:center}.shapes i.on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+  .shapes{display:flex;gap:4px;margin-left:auto}.shapes i{width:26px;height:26px;border-radius:4px;border:1px solid var(--edge);display:grid;place-items:center}.shapes i.on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
   /* Avatar: rendered from docs/design/avatar/avatar.css + avatar.js, never hand-drawn */
   /* Loom avatars: a sea creature stitched from thread per crew member (Wright is the crowned whale). No face beyond a knot for the eye: the thread is the actor. Layers: drift (whole), rig (body from its base), wind (the winding), tail (the loose thread) */
   .bot{display:inline-grid;place-items:center;width:var(--s,32px);height:var(--s,32px);flex:none;position:relative}
