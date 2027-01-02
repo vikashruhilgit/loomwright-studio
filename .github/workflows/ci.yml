@@ -202,6 +202,17 @@ jobs:
           STUDIO_E2E_REAL_INPUT: "1"
         run: npx playwright test e2e/browser-input.spec.ts --workers=1
 
+      # What a failed screen test left: for an app that didn't end, where it stood and a picture of the screen. The
+      # repository is public, and so is this. Nothing in it is anyone's own: every login and key in these tests is made up.
+      - name: Keep what the failed tests left
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: test-results-macos-${{ github.run_attempt }}
+          path: app/test-results
+          if-no-files-found: ignore
+          retention-days: 14
+
   # The desktop app (app/) in three jobs, siblings of `ci` and not steps in it, so the required check keeps its name.
   # Still no token, no Keychain and no real SDK.
   #
@@ -269,6 +280,11 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           if ! command -v xvfb-run >/dev/null; then sudo apt-get update && sudo apt-get install -y xvfb; fi
 
+      # For `e2e/closing-evidence.ts`. Without them a stuck app only leaves less, so this never fails the job.
+      - name: Get what looks at a stuck app
+        continue-on-error: true
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gdb imagemagick
+
       # With a window manager, or no window ever has the keyboard.
       - name: Studio's window, with a real mouse and keyboard
         working-directory: app
@@ -277,6 +293,16 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y xdotool openbox
           xvfb-run --auto-servernum --server-args="-screen 0 1280x900x24" bash -c 'openbox & sleep 1; npx playwright test e2e/studio-window.spec.ts e2e/own-tabs-input.spec.ts e2e/window-mouse.spec.ts e2e/browser-input.spec.ts e2e/floating.spec.ts --workers=1'
+
+      # As in `macos`.
+      - name: Keep what the failed tests left
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: test-results-app-checks-${{ github.run_attempt }}
+          path: app/test-results
+          if-no-files-found: ignore
+          retention-days: 14
 
   # The Playwright Electron tests under xvfb, split over machines by Playwright itself. Most specs use the fixture
   # kernel; one (e2e/phase-5-exit.spec.ts) runs a real kernel in-process, in the Playwright worker, with stand-in
@@ -330,9 +356,24 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           if ! command -v xvfb-run >/dev/null; then sudo apt-get update && sudo apt-get install -y xvfb; fi
 
+      # For `e2e/closing-evidence.ts`. Without them a stuck app only leaves less, so this never fails the job.
+      - name: Get what looks at a stuck app
+        continue-on-error: true
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gdb imagemagick
+
       - name: Smoke (app, Playwright Electron under xvfb)
         working-directory: app
         run: xvfb-run --auto-servernum npm run e2e -- --shard=${{ matrix.shard }}/${{ strategy.job-total }} --reporter=list
+
+      # As in `macos`.
+      - name: Keep what the failed tests left
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: test-results-app-e2e-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: app/test-results
+          if-no-files-found: ignore
+          retention-days: 14
 
   # One answer for the whole app. It runs even when a job before it failed, was cancelled or was skipped, because GitHub
   # would skip it then, and a skipped check looks like a passed one.
