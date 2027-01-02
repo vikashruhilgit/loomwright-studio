@@ -55,6 +55,8 @@
   animation:
     status-ring-slide 2.4s cubic-bezier(.65, 0, .35, 1) infinite,
     status-ring-swap 2.4s linear infinite;
+  /* A layer of its own. Without it each step paints the whole card around it again, with its shadow. */
+  will-change: transform;
 }
 /* The crossing blend is a color-mix() of two tokens.css properties, --working
  * and --ink, and still counts as "colour only from tokens": no colour is
@@ -134,6 +136,7 @@
 @media (prefers-reduced-motion: reduce) {
   .status-dot[data-state="working"] {
     animation: none;
+    will-change: auto;
     --status-ring-x: -1.6px;
     --status-ring-mix: 100%;
   }

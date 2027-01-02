@@ -200,6 +200,10 @@ describe("StatusDot motion (AC9)", () => {
     expect(animated.map(([prelude]) => prelude)).toEqual(['.status-dot[data-state="working"]']);
   });
 
+  it("the working mark has a layer of its own, so a step of it doesn't paint the card around it again", () => {
+    expect(read("StatusDot.css")).toMatch(/status-ring-swap 2\.4s linear infinite;[^}]*will-change: transform;/);
+  });
+
   it("the working dot is static under prefers-reduced-motion: reduce", () => {
     const reduced = blocks.find(([prelude]) => prelude === REDUCED_MOTION)?.[1] ?? "";
     expect(reduced).toMatch(/\.status-dot\[data-state="working"\]\s*\{[^}]*animation:\s*none/);

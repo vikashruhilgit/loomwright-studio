@@ -51,9 +51,10 @@
 .health-stat,
 .health-disks {
   padding: var(--space-4);
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-md);
   background: var(--surface);
+  box-shadow: var(--shadow-1);
 }
 .health-label {
   margin: 0 0 var(--space-1);
@@ -148,7 +149,7 @@
   max-width: 100%;
   margin-right: var(--space-1);
   padding: 0 var(--space-2);
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-sm);
   overflow: hidden;
   vertical-align: middle;
@@ -157,6 +158,7 @@
   color: var(--ink-secondary);
   text-overflow: ellipsis;
   white-space: nowrap;
+  background: var(--surface-sunken);
 }
 
 .health-table {
@@ -519,9 +521,10 @@
   display: grid;
   gap: var(--space-2);
   padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-md);
   background: var(--surface);
+  box-shadow: var(--shadow-1);
 }
 .health-stuck-head {
   display: flex;

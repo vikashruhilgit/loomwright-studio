@@ -1,4 +1,4 @@
-A card is one thing the user can open: an agent on Team, a task on the board, a playbook. `surface` on `ground`, a `hairline` edge, `radius-md`, `space-4` padding, `shadow-1` on hover only. Cards are focusable and open on `Enter`.
+A card is one thing the user can open: an agent on Team, a task on the board, a playbook. `surface` on `ground`, raised by `shadow-1` with no outline, `radius-md`, `space-4` padding; it lifts to `shadow-lift` under the pointer. Cards are focusable and open on `Enter`.
 
 **Agent card:** a 36px Avatar carrying identity and state, `title-2` name, a `caption` role line that states the permission boundary in plain words ("comments only, can't push"), the current task, then a budget block pinned to the bottom: a 3px meter in `accent` (`attention` from 80%) with its label directly beneath it in `caption`: "142k of 375k today" and the model, tabular.
 
@@ -8,4 +8,4 @@ A card is one thing the user can open: an agent on Team, a task on the board, a 
 
 **Provide:** the entity, its status, the meta pair, and the open handler. Rename and create live in the inspector or a dialog, not on the card.
 
-**Don't:** put buttons on a card face (one action, Open, and it is the card); use a coloured left border; stretch a card to fill an empty row; show a dollar amount as the primary figure on a subscription build.
+**Don't:** put buttons on a card face (one action, Open, and it is the card); give it the amber strip unless it waits on the owner (D343); stretch a card to fill an empty row; show a dollar amount as the primary figure on a subscription build.

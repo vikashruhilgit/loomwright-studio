@@ -67,11 +67,11 @@ test.describe("on Windows", () => {
 
   test("Windows' buttons sit over the title bar, clear of Studio's own, and nothing is see-through", async () => {
     const { launched, page } = await launch();
-    for (const [theme, ground] of [["light", "rgb(245, 245, 248)"], ["dark", "rgb(22, 22, 28)"]] as const) {
+    for (const [theme, ground] of [["light", "rgb(240, 240, 246)"], ["dark", "rgb(19, 19, 24)"]] as const) {
       await launched.evaluate(({ nativeTheme }, source) => void (nativeTheme.themeSource = source), theme);
       // Playwright holds a page in light until told otherwise.
       await page.emulateMedia({ colorScheme: null });
-      await expect.poll(() => page.getByTestId("sidebar").evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(ground);
+      await expect.poll(() => page.locator(".window").evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(ground);
     }
     const bar = await page.evaluate(() => {
       const overlay = (navigator as unknown as { windowControlsOverlay: { visible: boolean; getTitlebarAreaRect(): DOMRect } }).windowControlsOverlay;

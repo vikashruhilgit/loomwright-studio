@@ -163,7 +163,7 @@
 }
 .integrations-row[aria-selected="true"] {
   background: var(--surface);
-  border-color: var(--hairline);
+  border-color: var(--edge);
   box-shadow: var(--shadow-1);
 }
 .integrations-row:focus-visible {
@@ -258,8 +258,9 @@
   overflow: auto;
   padding: var(--space-5);
   background: var(--surface);
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-md);
+  box-shadow: var(--shadow-1);
 }
 .integrations-dhead {
   display: flex;
@@ -348,8 +349,9 @@
   min-height: var(--row-height);
 }
 .integrations-box {
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-sm);
+  background: var(--inset);
 }
 .integrations-box li {
   padding: 0 var(--space-3);
@@ -483,17 +485,18 @@
   gap: var(--space-3);
   width: 100%;
   padding: var(--space-4);
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-md);
-  background: var(--surface);
+  background: var(--key);
   color: var(--ink);
   font: inherit;
   text-align: left;
   cursor: pointer;
   transition: box-shadow var(--duration-instant) var(--ease-standard);
+  box-shadow: var(--shadow-key);
 }
 .integrations-option:hover:not(:disabled) {
-  box-shadow: var(--shadow-1);
+  box-shadow: var(--shadow-lift);
 }
 .integrations-option:focus-visible {
   outline: 2px solid var(--focus);
@@ -609,8 +612,9 @@
   flex-direction: column;
   gap: var(--space-2);
   padding: var(--space-3);
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-sm);
+  background: var(--inset);
 }
 .integrations-preset[data-on="true"] {
   border-color: var(--accent);
@@ -666,8 +670,9 @@
   flex-direction: column;
   gap: var(--space-2);
   padding: var(--space-3);
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-sm);
+  background: var(--inset);
 }
 .integrations-reach-item p {
   margin: 0;
@@ -711,9 +716,9 @@
 .integrations-first ul {
   margin: 0;
   padding: 0;
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-md);
-  background: var(--surface);
+  background: var(--inset);
   list-style: none;
 }
 .integrations-first li {
@@ -861,15 +866,13 @@
   display: inline-flex;
   flex: none;
   overflow: hidden;
-  border: 1px solid var(--border);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
 }
 .integrations-seg label {
   position: relative;
   cursor: pointer;
-}
-.integrations-seg label + label {
-  border-left: 1px solid var(--border);
 }
 .integrations-seg input {
   position: absolute;
@@ -1033,8 +1036,9 @@
 
 /* The same boxes by person, where the columns do not fit. */
 .integrations-people {
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-md);
+  background: var(--inset);
 }
 .integrations-people details + details {
   border-top: 1px solid var(--hairline);
@@ -1255,9 +1259,10 @@
   gap: var(--space-3);
   min-height: 36px;
   padding: var(--space-1) var(--space-3);
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-sm);
   color: var(--ink-secondary);
+  background: var(--inset);
 }
 .integrations-gmail-for > .btn {
   margin-left: auto;
@@ -1283,8 +1288,9 @@
 
 /* Several accounts of one service (D226): one open at a time, each with its own boxes. */
 .integrations-accounts {
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-md);
+  background: var(--inset);
 }
 .integrations-acc + .integrations-acc {
   border-top: 1px solid var(--hairline);
@@ -1406,12 +1412,13 @@
   display: inline-block;
   margin-left: var(--space-1);
   padding: 0 6px;
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-xs);
   color: var(--ink-secondary);
   font-size: 11px;
   line-height: 16px;
   font-weight: 500;
+  background: var(--inset);
 }
 .integrations-break {
   overflow-wrap: anywhere;
@@ -1426,13 +1433,14 @@
   gap: var(--space-3);
   min-height: 56px;
   padding: var(--space-2) 14px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-md);
-  background: var(--surface);
+  background: var(--key);
   color: inherit;
   font: inherit;
   text-align: left;
   cursor: pointer;
+  box-shadow: var(--shadow-key);
 }
 .integrations-choices > button:hover:not(:disabled) {
   background: var(--surface-sunken);
@@ -1457,8 +1465,9 @@
   display: grid;
   gap: var(--space-1);
   padding: var(--space-3) 14px;
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-md);
+  background: var(--inset);
 }
 .integrations-limits h3 {
   display: flex;

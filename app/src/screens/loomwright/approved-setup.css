@@ -52,8 +52,9 @@
   padding-left: var(--space-5);
 }
 .approved-band[data-tone] {
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   background: var(--surface);
+  box-shadow: var(--shadow-1);
 }
 .approved-band > b {
   color: var(--attention);
@@ -66,10 +67,11 @@
   color: var(--ink);
 }
 .approved-groups {
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-md);
   background: var(--surface);
   overflow: hidden;
+  box-shadow: var(--shadow-1);
 }
 .approved-groups > * + * {
   border-top: 1px solid var(--hairline);
@@ -122,9 +124,10 @@
 }
 .approved-past ul {
   gap: 0;
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-md);
   background: var(--surface);
+  box-shadow: var(--shadow-1);
 }
 .approved-past li {
   display: grid;

@@ -1,5 +1,5 @@
 // The window's frame, which each computer draws its own way. The Mac's is the approved one: a 52px title bar with inset
-// traffic lights over a see-through sidebar. On Windows its own minimise, maximise and close buttons sit over Studio's
+// traffic lights; the page and the sidebar cover it whole, in `--ground`. On Windows its own minimise, maximise and close buttons sit over Studio's
 // title bar (`titleBarOverlay`), and nothing is see-through: the window's ground is Studio's own, or Windows' own colours
 // while the owner uses a contrast theme.
 import { nativeTheme, systemPreferences } from "electron";
@@ -10,17 +10,18 @@ export const TITLE_BAR_HEIGHT = 52;
 
 /** `--ground` and `--ink` of each theme in `src/styles/tokens.css`; `window-frame.test.ts` pins them to it. */
 export const FRAME_COLOURS = Object.freeze({
-  light: { ground: "#f5f5f8", ink: "#1a1a22" },
-  dark: { ground: "#16161c", ink: "#ececf2" },
+  light: { ground: "#f0f0f6", ink: "#1a1a22" },
+  dark: { ground: "#131318", ink: "#ececf2" },
 });
 
-export const MAC_FRAME: BrowserWindowConstructorOptions = Object.freeze({
-  titleBarStyle: "hiddenInset",
-  trafficLightPosition: { x: 18, y: 18 },
-  vibrancy: "sidebar",
-  visualEffectState: "followWindow",
-  backgroundColor: "#00000000",
-});
+export const MAC_FRAME: BrowserWindowConstructorOptions = Object.freeze({ titleBarStyle: "hiddenInset", trafficLightPosition: { x: 18, y: 18 } });
+
+const macGround = (): string => FRAME_COLOURS[nativeTheme.shouldUseDarkColors ? "dark" : "light"].ground;
+
+/** The Mac's frame over Studio's own ground: nothing in the window is see-through any more (D343), so macOS blurs nothing under it. */
+export function macFrame(): BrowserWindowConstructorOptions {
+  return { ...MAC_FRAME, backgroundColor: macGround() };
+}
 
 interface WindowsLook {
   readonly ground: string;
@@ -62,10 +63,14 @@ export function onThemeChange(changed: () => void): () => void {
   };
 }
 
-/** Keeps a Windows frame in the theme that is on now. Ends with the window. */
-export function followTheme(window: BaseWindow): void {
+/** Keeps the frame in the theme that is on now. Ends with the window. */
+export function followTheme(window: BaseWindow, windows: boolean): void {
   const paint = (): void => {
     if (window.isDestroyed()) return;
+    if (!windows) {
+      window.setBackgroundColor(macGround());
+      return;
+    }
     const { ground, overlay } = windowsLook();
     window.setBackgroundColor(ground);
     window.setTitleBarOverlay(overlay);

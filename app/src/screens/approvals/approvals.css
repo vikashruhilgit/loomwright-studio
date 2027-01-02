@@ -12,7 +12,6 @@
   align-items: center;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-5);
-  border-bottom: 1px solid var(--hairline);
 }
 .approvals-count {
   color: var(--ink-tertiary);
@@ -36,7 +35,6 @@
   flex-direction: column;
   min-height: 0;
   padding: var(--space-2);
-  border-right: 1px solid var(--hairline);
   overflow: hidden;
 }
 .approvals-list-pane > .list {
@@ -92,7 +90,6 @@
   flex: none;
   margin: 0;
   padding: var(--space-2) var(--space-5);
-  border-bottom: 1px solid var(--hairline);
   color: var(--attention);
   font-size: var(--type-caption-size);
   line-height: var(--type-caption-line);
@@ -101,10 +98,6 @@
 .failure-line:has(> .approvals-stale) {
   flex: none;
   padding: var(--space-2) var(--space-5);
-  border-bottom: 1px solid var(--hairline);
-}
-.failure-line > .approvals-stale {
-  border-bottom: 0;
 }
 .approvals-meta {
   display: flex;
@@ -182,18 +175,17 @@
 
 /* The payload well: a header strip over the exact text. */
 .approvals-well {
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-md);
   background: var(--surface);
   overflow: hidden;
+  box-shadow: var(--shadow-1);
 }
 .approvals-well-head {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   padding: var(--space-1) var(--space-3);
-  background: var(--surface-sunken);
-  border-bottom: 1px solid var(--hairline);
   font-size: var(--type-caption-size);
   line-height: var(--type-caption-line);
 }
@@ -272,8 +264,9 @@
   flex-direction: column;
   gap: var(--space-2);
   padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-md);
+  background: var(--inset);
 }
 .approvals-charter-job-head {
   display: flex;
@@ -329,9 +322,6 @@
   background: var(--attention-soft);
   color: var(--ink);
 }
-.approvals-charter-raw[open] {
-  border-top: 1px solid var(--hairline);
-}
 /* The Show full details icon is the control: the summary is never drawn. */
 .approvals-charter-raw-summary {
   display: none;
@@ -349,16 +339,15 @@
   line-height: var(--type-caption-line);
 }
 .approvals-charter-block {
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-sm);
+  background: var(--inset);
 }
 .approvals-charter-block-head {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
-  background: var(--surface-sunken);
-  border-bottom: 1px solid var(--hairline);
   border-radius: var(--radius-sm) var(--radius-sm) 0 0;
 }
 .approvals-charter-block-title {
@@ -385,17 +374,28 @@
   max-height: none;
 }
 
-/* The merge approval card (docs/design/mockups/phase-8.html `.mcard` and `.gate`): an attention edge while it waits, a header strip, the facts, the gate line. */
+/* The merge approval card (docs/design/mockups/phase-8.html `.mcard` and `.gate`): the amber bar while it waits, a header, the facts, the gate line. */
 .approvals-merge {
-  border: 1px solid var(--attention);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-md);
   background: var(--surface);
   overflow: hidden;
+  box-shadow: var(--shadow-1);
+}
+/* An answered card, and the offer of a standing answer, wait on nobody. */
+.approvals-detail[data-waits] .approvals-merge:not([data-testid="standing-panel"]) {
+  background: var(--waits);
+}
+/* Inside a card that has the bar already. */
+.eventcard-approval .approvals-merge {
+  background: var(--inset);
+  box-shadow: none;
+}
+.loomwright-items .approvals-merge {
+  box-shadow: none;
 }
 .approvals-merge-head {
-  padding: var(--space-3) var(--space-4);
-  background: var(--surface-sunken);
-  border-bottom: 1px solid var(--hairline);
+  padding: var(--space-3) var(--space-4) 0;
 }
 .approvals-merge-title {
   margin: 0;
@@ -477,7 +477,6 @@
   gap: var(--space-2);
   margin: 0 calc(-1 * var(--space-6)) calc(-1 * var(--space-5));
   padding: var(--space-3) var(--space-6) var(--space-5);
-  border-top: 1px solid var(--hairline);
   background: var(--ground);
 }
 .approvals-actions {
@@ -522,13 +521,20 @@
   padding: var(--space-3) var(--space-4);
 }
 
+.approvals-decide::before {
+  content: "";
+  position: absolute;
+  inset: auto 0 100%;
+  height: var(--space-4);
+  background: linear-gradient(transparent, var(--ground));
+  pointer-events: none;
+}
 /* Standing grants. */
 .approvals-grants-section {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
   padding-top: var(--space-4);
-  border-top: 1px solid var(--hairline);
 }
 .approvals-grants {
   display: flex;
@@ -543,9 +549,10 @@
   align-items: flex-start;
   gap: var(--space-3);
   padding: var(--space-3);
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-md);
   background: var(--surface);
+  box-shadow: var(--shadow-1);
 }
 .approvals-grant-main {
   flex: 1;
@@ -774,7 +781,6 @@
   display: grid;
   gap: var(--space-2);
   padding-top: var(--space-3);
-  border-top: 1px solid var(--hairline);
 }
 .help-part > h3,
 .help-two h3 {
@@ -878,8 +884,9 @@
   gap: var(--space-2);
   min-width: 0;
   padding: var(--space-3);
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-sm);
+  background: var(--inset);
 }
 .help-two .btn {
   margin-top: auto;
@@ -977,16 +984,17 @@
   gap: var(--space-1);
   margin: 0;
   padding: var(--space-3) var(--space-4);
-  border-left: 2px solid var(--attention);
+  background: var(--waits-bar);
   overflow-wrap: anywhere;
 }
 .approvals-email-question p {
   white-space: pre-wrap;
 }
 .approvals-email-mail {
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-md);
   background: var(--surface);
+  box-shadow: var(--shadow-1);
 }
 .approvals-email-mail dl {
   display: grid;

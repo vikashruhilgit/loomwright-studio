@@ -15,7 +15,7 @@
   height: 100%;
   padding: var(--space-4);
   background: var(--surface);
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-md);
   color: var(--ink);
   font-family: var(--type-body-family);
@@ -24,9 +24,10 @@
   text-align: left;
   cursor: pointer;
   transition: box-shadow var(--duration-instant) var(--ease-standard);
+  box-shadow: var(--shadow-1);
 }
 .card:hover {
-  box-shadow: var(--shadow-1);
+  box-shadow: var(--shadow-lift);
 }
 .card:focus-visible {
   outline: 2px solid var(--focus);

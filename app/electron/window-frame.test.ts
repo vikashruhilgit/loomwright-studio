@@ -20,14 +20,17 @@ vi.mock("electron", async () => {
   };
 });
 
-const { FRAME_COLOURS, MAC_FRAME, TITLE_BAR_HEIGHT, followTheme, taskbarIsDark, windowsFrame } = await import("./window-frame");
+const { FRAME_COLOURS, TITLE_BAR_HEIGHT, followTheme, macFrame, taskbarIsDark, windowsFrame } = await import("./window-frame");
 const css = readFileSync(new URL("../src/styles/tokens.css", import.meta.url), "utf8");
 
 beforeEach(() => Object.assign(theme, { dark: false, contrast: false, taskbar: false, window: "#000000ff" }));
 
 describe("the window's frame", () => {
   it("is the approved one on the Mac", () => {
-    expect(MAC_FRAME).toEqual({ titleBarStyle: "hiddenInset", trafficLightPosition: { x: 18, y: 18 }, vibrancy: "sidebar", visualEffectState: "followWindow", backgroundColor: "#00000000" });
+    // Solid since the look with depth: the sidebar is one surface with the page, so there is nothing to see through.
+    expect(macFrame()).toEqual({ titleBarStyle: "hiddenInset", trafficLightPosition: { x: 18, y: 18 }, backgroundColor: "#f0f0f6" });
+    theme.dark = true;
+    expect(macFrame()).toMatchObject({ backgroundColor: "#131318" });
   });
 
   it("takes its colours and its height from the design's own", () => {
@@ -38,9 +41,9 @@ describe("the window's frame", () => {
   });
 
   it("has Windows' buttons over a solid ground, in the theme that is on", () => {
-    expect(windowsFrame()).toEqual({ titleBarStyle: "hidden", titleBarOverlay: { color: "#00000000", symbolColor: "#1a1a22", height: 52 }, backgroundColor: "#f5f5f8", autoHideMenuBar: true });
+    expect(windowsFrame()).toEqual({ titleBarStyle: "hidden", titleBarOverlay: { color: "#00000000", symbolColor: "#1a1a22", height: 52 }, backgroundColor: "#f0f0f6", autoHideMenuBar: true });
     theme.dark = true;
-    expect(windowsFrame()).toMatchObject({ titleBarOverlay: { symbolColor: "#ececf2" }, backgroundColor: "#16161c" });
+    expect(windowsFrame()).toMatchObject({ titleBarOverlay: { symbolColor: "#ececf2" }, backgroundColor: "#131318" });
     theme.contrast = true;
     expect(windowsFrame()).toMatchObject({ titleBarOverlay: { symbolColor: "#ffff00" }, backgroundColor: "#000000" });
   });
@@ -58,15 +61,24 @@ describe("the window's frame", () => {
 
   it("follows the theme while the window is open, and lets go of it after", () => {
     const window = Object.assign(new EventEmitter(), { isDestroyed: () => false, setBackgroundColor: vi.fn(), setTitleBarOverlay: vi.fn() });
-    followTheme(window as unknown as BrowserWindow);
+    followTheme(window as unknown as BrowserWindow, true);
     theme.dark = true;
     theme.on.emit("updated");
-    expect(window.setBackgroundColor).toHaveBeenLastCalledWith("#16161c");
+    expect(window.setBackgroundColor).toHaveBeenLastCalledWith("#131318");
     expect(window.setTitleBarOverlay).toHaveBeenLastCalledWith({ color: "#00000000", symbolColor: "#ececf2", height: 52 });
     theme.contrast = true;
     theme.colours.emit("color-changed");
     expect(window.setBackgroundColor).toHaveBeenLastCalledWith("#000000");
     window.emit("closed");
     expect([theme.on.listenerCount("updated"), theme.colours.listenerCount("color-changed")]).toEqual([0, 0]);
+  });
+
+  it("follows the theme on the Mac too, which has no buttons of ours to colour", () => {
+    const window = Object.assign(new EventEmitter(), { isDestroyed: () => false, setBackgroundColor: vi.fn(), setTitleBarOverlay: vi.fn() });
+    followTheme(window as unknown as BrowserWindow, false);
+    theme.dark = true;
+    theme.on.emit("updated");
+    expect(window.setBackgroundColor).toHaveBeenLastCalledWith("#131318");
+    expect(window.setTitleBarOverlay).not.toHaveBeenCalled();
   });
 });

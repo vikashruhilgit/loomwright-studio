@@ -16,17 +16,19 @@
 .filter-chip {
   height: var(--control-height);
   padding: 0 var(--space-3);
-  border: 1px solid var(--border);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-sm);
-  background: var(--surface);
+  background: var(--key);
   color: var(--ink-secondary);
   font: inherit;
   cursor: pointer;
+  box-shadow: var(--shadow-key);
 }
 .filter-chip:hover {
   color: var(--ink);
 }
 .filter-chip[aria-pressed="true"] {
-  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: none;
   color: var(--accent);
 }

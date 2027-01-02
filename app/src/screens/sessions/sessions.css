@@ -24,7 +24,6 @@
   align-items: center;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-5);
-  border-bottom: 1px solid var(--hairline);
 }
 .sessions-count {
   color: var(--ink-tertiary);
@@ -40,7 +39,6 @@
   flex: none;
   margin: 0;
   padding: var(--space-2) var(--space-5);
-  border-bottom: 1px solid var(--hairline);
   color: var(--attention);
   font-size: var(--type-caption-size);
   line-height: var(--type-caption-line);
@@ -49,10 +47,6 @@
 .failure-line:has(> .sessions-stale) {
   flex: none;
   padding: var(--space-2) var(--space-5);
-  border-bottom: 1px solid var(--hairline);
-}
-.failure-line > .sessions-stale {
-  border-bottom: 0;
 }
 
 /* The 360px list pane and the detail. */
@@ -69,7 +63,6 @@
   flex-direction: column;
   min-height: 0;
   padding: var(--space-2);
-  border-right: 1px solid var(--hairline);
   overflow: hidden;
 }
 .sessions-list-pane > .list,

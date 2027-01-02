@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 // D342: selecting several things in Frame's Library, moving and deleting them together, and how much room they take.
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { FrameItem, FrameLibraryResponse, FrameSize } from "../../api/contract";
 import { fakeBridge, ok } from "../../store/fake-bridge";
 import { FrameScreen } from "./FrameScreen";
 import { deleteWords } from "./SelectionBar";
 import { sizeWords, totalOf } from "./size";
+import type { Selecting } from "./useSelecting";
+import { useTogether } from "./useTogether";
 
 afterEach(() => {
   cleanup();
@@ -241,18 +243,6 @@ describe("deleting", () => {
     expect(said()).not.toMatch(/nothing was|where it was/i);
   });
 
-  it("says that the rest wasn't moved when an earlier part was", async () => {
-    const many = Array.from({ length: 250 }, (_, i) => item(`made:photo:p${i}`, "still", `p${i}`));
-    const fake = await open(() => shelf({ items: [BOAT, ...many] }));
-    let asked = 0;
-    fake.route("PUT /frame/library/place", () => (++asked === 1 ? ok({ moved: [], failed: [] }) : ({ ok: false, status: 404, body: { error: "folder_not_found", message: "that folder isn't there any more" } } as never)));
-    fireEvent.keyDown(document.body, { key: "a", metaKey: true });
-    fireEvent.click(bar().getByRole("button", { name: "Move to" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Shop" }));
-    expect((await screen.findByTestId("frame-together-problem")).textContent).toContain("The rest wasn’t moved");
-    expect(chosen()).toHaveLength(51);
-  });
-
   it("asks nothing where there is no Trash, and says why; a missing film can still go", async () => {
     await open(() => shelf({ no_trash: "Studio can't find this computer's Trash", items: [BOAT, item("project:8", "film", "Lost", { who: null, gone: true, size: null })] }));
     fireEvent.click(check("Paper boat"));
@@ -263,16 +253,6 @@ describe("deleting", () => {
     fireEvent.click(check("Lost"));
     ask();
     expect(screen.getByRole("alertdialog").textContent).toContain("Take Lost off the list?Its folder is already missing from your computer.");
-  });
-
-  it("sends more than the kernel takes at once in parts", async () => {
-    const many = Array.from({ length: 450 }, (_, i) => item(`made:photo:p${i}`, "still", `p${i}`));
-    const fake = await open(() => shelf({ items: [BOAT, ...many] }));
-    fake.route("POST /frame/library/delete", () => ok({ deleted: [], failed: [] }));
-    fireEvent.keyDown(document.body, { key: "a", metaKey: true });
-    ask();
-    fireEvent.click(screen.getByRole("button", { name: "Move to Trash" }));
-    await waitFor(() => expect(fake.requestsTo("POST /frame/library/delete").map((r) => (r.req.body as { items: unknown[] }).items.length)).toEqual([200, 200, 51]));
   });
 
   it("works inside a film, where nothing can be moved", async () => {
@@ -297,6 +277,35 @@ describe("deleting", () => {
     expect(deleteWords([FILM])).toMatchObject({ title: "Delete the film Red umbrella?", lines: ["Everything in it goes too: 3 things.", "You had approved 2 of them.", expect.stringContaining("It goes to the Trash, 100 MB.")] });
     expect(deleteWords([{ ...FILM, inside: null, approved: 0, size: null }]).lines).toEqual(["Everything in it goes too.", expect.stringMatching(/^It goes to the Trash\. /)]);
     expect(deleteWords([BOAT, { ...FILM, gone: true }]).lines).toEqual([expect.stringContaining("They go to the Trash, 1 MB."), "Red umbrella is only taken off the list: the folder is already missing."]);
+  });
+});
+
+// Without the page: drawing hundreds of things took seconds on a slow computer, and nothing here is about what is drawn.
+describe("more than the kernel takes at once", () => {
+  const many = (n: number): readonly FrameItem[] => Array.from({ length: n }, (_, i) => item(`made:photo:p${i}`, "still", `p${i}`));
+  const hook = () => {
+    const fake = fakeBridge();
+    const dropped: string[] = [];
+    const selecting = { drop: (ids: ReadonlySet<string>) => void dropped.push(...ids) } as unknown as Selecting;
+    return { fake, dropped, now: renderHook(() => useTogether(fake.bridge, selecting, () => undefined)).result };
+  };
+
+  it("is sent in parts", async () => {
+    const { fake, dropped, now } = hook();
+    fake.route("POST /frame/library/delete", () => ok({ deleted: [], failed: [] }));
+    await act(() => now.current.remove(many(451)));
+    expect(fake.requestsTo("POST /frame/library/delete").map((r) => (r.req.body as { items: unknown[] }).items.length)).toEqual([200, 200, 51]);
+    expect([dropped.length, now.current.problem]).toEqual([451, null]);
+  });
+
+  it("says that the rest wasn't moved when an earlier part was, and keeps the rest selected", async () => {
+    const { fake, dropped, now } = hook();
+    let asked = 0;
+    fake.route("PUT /frame/library/place", () => (++asked === 1 ? ok({ moved: [], failed: [] }) : ({ ok: false, status: 404, body: { error: "folder_not_found", message: "that folder isn't there any more" } } as never)));
+    const items = many(251);
+    await act(() => now.current.move(items, 2));
+    expect(now.current.problem?.text).toContain("The rest wasn’t moved");
+    expect(dropped).toEqual(items.slice(0, 200).map((i) => i.id));
   });
 });
 

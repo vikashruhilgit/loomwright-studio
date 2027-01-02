@@ -131,13 +131,13 @@ describe("AgentCard (AC1)", () => {
   it("follows the README's layout rules", () => {
     const card = ruleBody(css, ".card");
     expect(card).toMatch(/background:\s*var\(--surface\)/);
-    expect(card).toMatch(/border:\s*1px solid var\(--hairline\)/);
+    expect(card).toMatch(/border:\s*1px solid var\(--edge\)/);
     expect(card).toMatch(/border-radius:\s*var\(--radius-md\)/);
     expect(card).toMatch(/padding:\s*var\(--space-4\)/);
-    // No shadow at rest (the transition names box-shadow; no declaration sets one).
-    expect(card).not.toMatch(/\bbox-shadow:/);
+    // Raised at rest by its shadow, not by an outline.
+    expect(card).toMatch(/\bbox-shadow:\s*var\(--shadow-1\)/);
     expect(card).not.toMatch(/border-left/);
-    expect(ruleBody(css, ".card:hover")).toMatch(/box-shadow:\s*var\(--shadow-1\)/);
+    expect(ruleBody(css, ".card:hover")).toMatch(/box-shadow:\s*var\(--shadow-lift\)/);
     expect(ruleBody(css, ".card:focus-visible")).toMatch(/outline:\s*2px solid var\(--focus\)/);
     const name = ruleBody(css, ".card-name");
     expect(name).toMatch(/white-space:\s*nowrap/);

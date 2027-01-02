@@ -71,9 +71,9 @@
   gap: 6px;
   height: 24px;
   padding: 0 var(--space-2) 0 6px;
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-sm);
-  background: var(--surface);
+  background: var(--surface-sunken);
   color: var(--ink);
   font-size: 12px;
   white-space: nowrap;
@@ -87,7 +87,7 @@
 
 .kbd {
   padding: 1px 5px;
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-xs);
   background: var(--surface-sunken);
   color: var(--ink-secondary);

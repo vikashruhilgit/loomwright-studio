@@ -117,7 +117,7 @@ vi.mock("./keeper", () => {
 });
 
 // Only Windows has one, and it would look at the computer that runs the tests.
-vi.mock("./setup", () => ({ isSetupAction: () => false, playedPcFile: () => undefined, setUpWindows: () => ({ begin: async () => undefined, get: async () => ({ step: "none" }), press: async () => undefined }) }));
+vi.mock("./setup", () => ({ isSetupAction: () => false, isMacSetupAction: () => false, setUpMac: async () => undefined, playedPcFile: () => undefined, setUpWindows: () => ({ begin: async () => undefined, get: async () => ({ step: "none" }), press: async () => undefined }) }));
 
 /** How often the saved logins were locked (D316). */
 const logins = vi.hoisted(() => ({ locks: 0 }));
@@ -369,8 +369,11 @@ describe("the main window", () => {
       "studio:kept-tabs:act",
       "studio:kept-tabs:get",
       "studio:kernel-update:get",
+      "studio:kernel-update:keep",
       "studio:kernel-update:start",
       "studio:kernel-update:stop",
+      "studio:mac-setup:get",
+      "studio:mac-setup:press",
       "studio:microphone:ask",
       "studio:microphone:get",
       "studio:microphone:settings",

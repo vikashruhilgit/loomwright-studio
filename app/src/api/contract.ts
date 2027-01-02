@@ -19,6 +19,7 @@
 // `PUT` (the memory write), which the kernel already accepts.
 
 import type { PlaceItemKind, PlaceScreen } from "../shell/place";
+import type { MacSetupBridge } from "./mac-setup";
 
 /** An HTTP method the API serves. `DELETE` is only the owner's skill file delete (`DELETE /memory/file`, D52). */
 export type HttpMethod = "GET" | "POST" | "PUT" | "DELETE";
@@ -6648,7 +6649,9 @@ export interface StudioBridge {
   keptTabs?: KeptTabsBridge;
   /** The first start on a Windows PC (D238). Only there. */
   setup?: SetupBridge;
-  /** The kernel's update. Windows only: on the Mac `studio service install` does it. */
+  /** The first start on a Mac with a Studio from a DMG (D344). Only there. */
+  macSetup?: MacSetupBridge;
+  /** The kernel's update: on Windows, and on a Mac with a Studio from a DMG. */
   kernelUpdate?: KernelUpdateBridge;
 }
 
@@ -6935,16 +6938,19 @@ export const KEY_PAGE = "https://platform.claude.com/settings/keys";
  * lacks the Claude tool, which the one in use has. `copy`: Linux didn't take it. `no_start`: it was changed, didn't start, and the old one was put back. `interrupted`: the PC or Studio
  * ended in the middle, and the old one was put back.
  */
-export type KernelUpdateStop = "damaged" | "no_claude" | "copy" | "no_start" | "interrupted";
+/** `no_kernel`, on a Mac: it didn't start, and the one from before doesn't run either. */
+export type KernelUpdateStop = "damaged" | "no_claude" | "copy" | "no_start" | "interrupted" | "no_kernel";
 
-/** On Windows: whether the kernel in Studio's Linux is the one that came with this Studio, and the way there (D238). */
+/** Whether the kernel is the one that came with this Studio, and the way there: on Windows (D238), and on a Mac with a Studio from a DMG (D344). */
 export type KernelUpdate =
   | { readonly state: "none" }
   /** Another one came with this Studio. `fits`: the one in use can work with this Studio. */
   | { readonly state: "offered"; readonly fits: boolean; readonly failed?: KernelUpdateStop }
+  /** D344: the kernel was installed from the code. It stays unless the owner wants the change. `kept`: they said that it stays. */
+  | { readonly state: "own"; readonly kept: boolean; readonly failed?: KernelUpdateStop }
   | { readonly state: "copying"; readonly percent: number }
-  /** No new session starts, and the running ones finish. `null`: how many isn't known. */
-  | { readonly state: "waiting"; readonly running: number | null }
+  /** The running sessions finish, and no new one starts unless `holds` is false (on a Mac). `null`: how many isn't known. */
+  | { readonly state: "waiting"; readonly running: number | null; readonly holds?: false }
   | { readonly state: "changing" }
   /** They don't fit, and this Studio brought no other. */
   | { readonly state: "misfit" }
@@ -6957,6 +6963,8 @@ export interface KernelUpdateBridge {
   start(): Promise<KernelUpdate>;
   /** Don't wait any more. Too late once the kernel is being changed. */
   stop(): Promise<KernelUpdate>;
+  /** D344: the kernel from the code stays. Only on a Mac. */
+  keep?(): Promise<KernelUpdate>;
 }
 
 export interface SetupBridge {

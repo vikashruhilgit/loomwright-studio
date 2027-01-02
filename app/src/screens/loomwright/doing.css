@@ -67,7 +67,6 @@
 .doing-totals,
 .doing-steps {
   padding-bottom: var(--space-5);
-  border-bottom: 1px solid var(--hairline);
 }
 .doing-totals > .loomwright-quiet {
   margin-top: var(--space-3);
@@ -424,9 +423,10 @@ li[data-tone="attention"] .doing-step-answer {
   gap: var(--space-2);
   min-width: 0;
   padding: var(--space-3);
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-md);
   background: var(--surface);
+  box-shadow: var(--shadow-1);
 }
 .doing-project-name {
   display: flex;
@@ -459,9 +459,10 @@ li[data-tone="attention"] .doing-step-answer {
 /* The cards beside the scorecard, and the questions under it */
 .doing-card {
   padding: var(--space-4);
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--edge);
   border-radius: var(--radius-md);
   background: var(--surface);
+  box-shadow: var(--shadow-1);
 }
 .doing-reviewers thead > tr > :first-child {
   width: 40%;

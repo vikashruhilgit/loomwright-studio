@@ -1,0 +1,6 @@
+{
+  "version": "22.24.0",
+  "from": "https://nodejs.org/dist/v22.24.0/node-v22.24.0-darwin-arm64.tar.gz",
+  "sha256": "3c50870c74752340f1413be9b5005f1b1d71dbbe8e1a890a9425568614a75b5b",
+  "mb": 50
+}

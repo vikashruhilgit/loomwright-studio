@@ -16,6 +16,7 @@
   background: var(--surface-raised);
   color: var(--ink);
   border-radius: var(--radius-lg);
+  border: 1px solid var(--edge);
   box-shadow: var(--shadow-3);
 }
 .menubar-card:focus-visible {

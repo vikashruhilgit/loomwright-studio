@@ -123,6 +123,7 @@
   padding: var(--space-1);
   border-radius: var(--radius-md);
   background: var(--surface-raised);
+  border: 1px solid var(--edge);
   box-shadow: var(--shadow-2);
   color: var(--ink);
 }
