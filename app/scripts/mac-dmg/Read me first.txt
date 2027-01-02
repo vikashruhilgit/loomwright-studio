@@ -1,0 +1,31 @@
+Loomwright Studio: the first time you open it
+
+1. Drag Loomwright Studio onto Applications, in this window.
+
+2. Open Studio from Applications. macOS says that it couldn't
+   check Studio, because Studio isn't signed with Apple.
+   Close that message.
+
+3. Open System Settings, then Privacy & Security. Scroll down
+   to Security.
+
+4. Press "Open Anyway" beside Studio's name. The button is
+   there for about an hour after step 2.
+
+5. macOS asks once more. Confirm it, and give this Mac's
+   password if it asks.
+
+Studio then opens and says what it will set up. Nothing on this
+Mac changes before you say yes there.
+
+The message comes back each time you put in a newer Studio.
+
+If "Open Anyway" isn't there, somebody else may look after this
+Mac. Ask them. Please don't turn off any protection of macOS
+for Studio.
+
+This file is for your own Macs. Claude's tool is inside, so
+don't pass it on to others.
+
+Apple's own page about this message:
+https://support.apple.com/en-us/102445

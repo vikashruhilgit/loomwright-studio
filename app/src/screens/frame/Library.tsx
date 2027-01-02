@@ -3,7 +3,7 @@
 // the folders too. A picture, a GIF or a clip opens its own page, and a film or series the things in it (D340).
 import { useState } from "react";
 import type { Dispatch, DragEvent, ReactNode, SetStateAction } from "react";
-import type { FrameItem, FrameLibraryResponse, StudioBridge } from "../../api/contract";
+import type { FrameFolder, FrameItem, FrameLibraryResponse, StudioBridge } from "../../api/contract";
 import { Button } from "../../components/Button/Button";
 import { Dialog } from "../../components/Dialog/Dialog";
 import { FailureText } from "../../components/Failure/Failure";
@@ -15,8 +15,12 @@ import { replyFailed } from "../schedules/model";
 import { Glyph } from "./glyphs";
 import { NameDialog } from "./NameDialog";
 import { TAKEN } from "./NameProject";
+import { SelectionBar } from "./SelectionBar";
+import { sizeWords, totalOf } from "./size";
 import { Tile, count, titleOfItem } from "./Tile";
 import { FRAME_HASH, nameHash } from "./useHash";
+import { useSelecting } from "./useSelecting";
+import { useTogether } from "./useTogether";
 
 const KINDS = [
   ["still", "Stills", "No stills yet."],
@@ -29,13 +33,12 @@ type Shown = "all" | (typeof KINDS)[number][0] | number;
 /** What the Library shows, and in which order: kept while one of its things is open. */
 export interface LibraryView {
   readonly shown: Shown;
-  readonly byName: boolean;
+  readonly sort: "new" | "name" | "size";
 }
-export const FIRST_VIEW: LibraryView = { shown: "all", byName: false };
+export const FIRST_VIEW: LibraryView = { shown: "all", sort: "new" };
 
 const CHECK = "See what the Library says before you try again.";
 const READ = { action: "Open the Library", request: "GET /frame/library", undone: "the Library can’t be shown", check: "Studio tries again by itself." };
-const MOVE = { action: "Move it", request: "PUT /frame/library/place", undone: "it is where it was", check: CHECK };
 const REMOVE = { action: "Remove the folder", request: "DELETE /frame/library/folders/:id", undone: "the folder is still there", check: CHECK };
 const FOLDER_TAKEN = "You already have a folder with that name.";
 
@@ -49,16 +52,15 @@ export function missingWords({ state, version, reason }: FrameLibraryResponse["m
 }
 
 /** The one dialog open, if any. */
-type Asking = { readonly what: "new-folder" | "rename-folder" | "remove-folder" } | { readonly what: "rename"; readonly item: FrameItem };
+type Asking = { readonly what: "new-folder"; readonly moving?: readonly FrameItem[] } | { readonly what: "rename-folder" | "remove-folder" } | { readonly what: "rename"; readonly item: FrameItem };
 
 export function Library({ api, pollMs, view, setView }: { readonly api: StudioBridge; readonly pollMs: number; readonly view: LibraryView; readonly setView: Dispatch<SetStateAction<LibraryView>> }) {
   const { read, reload } = usePolledRead<FrameLibraryResponse>("frame-library", () => send(api, { method: "GET", path: "/frame/library" }), () => false, pollMs);
-  const { shown, byName } = view;
-  const setShown = (next: Shown): void => setView((v) => ({ ...v, shown: next }));
+  const { shown, sort } = view;
   const [asking, setAsking] = useState<Asking | null>(null);
-  const [dragged, setDragged] = useState<string | null>(null);
+  /** What is being dragged: one thing, or everything selected when it is one of them. */
+  const [dragged, setDragged] = useState<readonly FrameItem[]>([]);
   const [over, setOver] = useState<number | null>(null);
-  const [moving, setMoving] = useState<string | null>(null);
   const [problem, setProblem] = useState<Failure | null>(null);
 
   const library = read.lastOk;
@@ -70,18 +72,19 @@ export function Library({ api, pollMs, view, setView }: { readonly api: StudioBr
   const isIn = (item: FrameItem, what: Shown): boolean => what === "all" || (typeof what === "number" ? item.folder === what : item.kind === what);
   const list = items
     .filter((i) => isIn(i, here))
-    .sort((a, b) => (byName ? 0 : (b.at ?? "").localeCompare(a.at ?? "")) || titleOfItem(a).localeCompare(titleOfItem(b)) || a.id.localeCompare(b.id));
+    .sort((a, b) => (sort === "name" ? 0 : sort === "size" ? (b.size?.bytes ?? -1) - (a.size?.bytes ?? -1) : (b.at ?? "").localeCompare(a.at ?? "")) || titleOfItem(a).localeCompare(titleOfItem(b)) || a.id.localeCompare(b.id));
+
+  const selecting = useSelecting(list.map((i) => i.id));
+  const together = useTogether(api, selecting, reload);
+  const chosen = list.filter((i) => selecting.ids.has(i.id));
+  const total = sizeWords(totalOf(list));
+  const setShown = (next: Shown): void => {
+    selecting.only([]);
+    setView((v) => ({ ...v, shown: next }));
+  };
 
   const done = (): void => {
     setAsking(null);
-    reload();
-  };
-  const move = async (item: string, to: number | null): Promise<void> => {
-    setMoving(item);
-    setProblem(null);
-    const reply = await send(api, { method: "PUT", path: "/frame/library/place", body: { item, folder: to } });
-    if (reply.kind !== "ok") setProblem(replyFailed(reply, MOVE));
-    setMoving(null);
     reload();
   };
   const remove = async (id: number): Promise<void> => {
@@ -101,9 +104,9 @@ export function Library({ api, pollMs, view, setView }: { readonly api: StudioBr
     </button>
   );
   const dropOn = (id: number) => ({
-    "data-over": dragged !== null && over === id ? "true" : undefined,
+    "data-over": dragged.length > 0 && over === id ? "true" : undefined,
     onDragOver: (event: DragEvent) => {
-      if (dragged === null) return;
+      if (dragged.length === 0) return;
       event.preventDefault();
       setOver(id);
     },
@@ -111,8 +114,9 @@ export function Library({ api, pollMs, view, setView }: { readonly api: StudioBr
     onDrop: (event: DragEvent) => {
       event.preventDefault();
       setOver(null);
-      if (dragged !== null && items.find((i) => i.id === dragged)?.folder !== id) void move(dragged, id);
-      setDragged(null);
+      // What is there already goes along, so all that was dropped leaves the selection together.
+      if (dragged.some((i) => i.folder !== id)) void together.move(dragged, id);
+      setDragged([]);
     },
   });
 
@@ -126,6 +130,11 @@ export function Library({ api, pollMs, view, setView }: { readonly api: StudioBr
           ‹ Frame
         </Button>
         <h2>{folder?.name ?? "Library"}</h2>
+        {total === "" ? null : (
+          <small className="frame-quiet" data-testid="frame-total">
+            {total}
+          </small>
+        )}
         {folder === undefined ? null : (
           <>
             <Button size="row" variant="ghost" onClick={() => setAsking({ what: "rename-folder" })}>
@@ -138,9 +147,10 @@ export function Library({ api, pollMs, view, setView }: { readonly api: StudioBr
         )}
         <span />
         {here === "film" || here === "series" ? <Button onClick={() => navigate(nameHash(here))}>{`Name a ${here}`}</Button> : null}
-        <SelectField label="Sort" labelHidden value={byName ? "name" : "new"} onChange={(event) => setView((v) => ({ ...v, byName: event.target.value === "name" }))}>
+        <SelectField label="Sort" labelHidden value={sort} onChange={(event) => setView((v) => ({ ...v, sort: event.target.value as LibraryView["sort"] }))}>
           <option value="new">Newest first</option>
           <option value="name">By name</option>
+          <option value="size">Largest first</option>
         </SelectField>
         <Button onClick={() => setAsking({ what: "new-folder" })}>New folder</Button>
       </header>
@@ -151,13 +161,13 @@ export function Library({ api, pollMs, view, setView }: { readonly api: StudioBr
         {folders.map((f) => row(f.id, f.name, "folder", dropOn(f.id)))}
         <p className="frame-quiet">{folders.length === 0 ? "Make a folder to keep things together." : "Drag anything onto a folder to keep it there."}</p>
       </nav>
-      <section aria-label={folder?.name ?? "What is shown"}>
+      <section tabIndex={-1} data-selecting={selecting.on ? "true" : undefined} aria-label={folder?.name ?? "What is shown"}>
         {note === null ? null : (
           <p className="frame-note" role="status" data-testid="frame-library-note">
             {note}
           </p>
         )}
-        <FailureText failure={problem} testId="frame-library-problem" />
+        <FailureText failure={problem ?? (selecting.on ? null : together.problem)} testId="frame-library-problem" />
         {read.latest !== undefined && read.latest.kind !== "ok" ? <FailureText failure={replyFailed(read.latest, READ)} testId="frame-library-read" /> : null}
         {library !== undefined && list.length === 0 ? (
           <p className="frame-quiet" data-testid="frame-library-empty">
@@ -166,21 +176,35 @@ export function Library({ api, pollMs, view, setView }: { readonly api: StudioBr
         ) : null}
         <ul>
           {list.map((item) => (
-            <Tile key={item.id} api={api} item={item} folders={folders} busy={moving === item.id} onMove={(to) => void move(item.id, to)} onRename={() => setAsking({ what: "rename", item })} onDrag={setDragged} />
+            <Tile
+              key={item.id}
+              api={api}
+              item={item}
+              select={{ on: selecting.ids.has(item.id), any: selecting.on, toggle: (range) => selecting.toggle(item.id, range) }}
+              folders={folders}
+              busy={together.busy?.ids.has(item.id) === true}
+              onMove={(to) => void together.move([item], to)}
+              onRename={() => setAsking({ what: "rename", item })}
+              onDrag={(on) => setDragged(!on ? [] : selecting.ids.has(item.id) ? chosen : [item])}
+            />
           ))}
         </ul>
       </section>
+      <SelectionBar selecting={selecting} together={together} items={chosen} noTrash={library?.no_trash ?? null} folders={folders} onNewFolder={() => setAsking({ what: "new-folder", moving: chosen })} />
       {asking?.what === "new-folder" ? (
         <NameDialog
           api={api}
           title="New folder"
           label="Name of the folder"
           example="Blog pictures"
-          press="Make folder"
+          press={asking.moving === undefined ? "Make folder" : "Make folder and move"}
           taken={FOLDER_TAKEN}
           request={(name) => ({ method: "POST", path: "/frame/library/folders", body: { name } })}
           step={{ action: "Make the folder", request: "POST /frame/library/folders", undone: "no folder was made", check: CHECK }}
-          onDone={done}
+          onDone={(made) => {
+            done();
+            if (asking.moving !== undefined) void together.move(asking.moving, (made as FrameFolder).id);
+          }}
           onCancel={() => setAsking(null)}
         />
       ) : null}

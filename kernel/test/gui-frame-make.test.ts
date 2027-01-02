@@ -11,7 +11,7 @@ import { engagePause } from "../src/console/pause.js";
 import type { ContributedRoute, ContributedRouteRequest, ContributedRouteResponse, ContributedToolContext } from "../src/features/index.js";
 import { SHIPPED_CONTRIBUTIONS } from "../src/features/index.js";
 import { SHARED_DIR, frameDesk } from "../src/gui/frame-ask.js";
-import { createFrameMakeRoutes, openMaking, planPrompt, promptOf, readPlan, recoverFrameMakes } from "../src/gui/frame-make.js";
+import { createFrameMakeRoutes, letGoOf, openMaking, planPrompt, promptOf, readPlan, recoverFrameMakes } from "../src/gui/frame-make.js";
 import type { FrameMakingView } from "../src/gui/frame-make.js";
 import { FRAME_PLAN_TOOL, FRAME_SEEN_TOOL, FRAME_SESSION_TOOLS } from "../src/gui/frame-session.js";
 import type { FrameSessions } from "../src/gui/frame-session.js";
@@ -389,6 +389,21 @@ describe("the press that makes", () => {
     await viewed();
     await until(id, "done");
     expect(commands().filter((c) => c === "new")).toHaveLength(1);
+  });
+
+  it("begins anew when its still was deleted in between (D342)", async () => {
+    const id = await planned();
+    refuses.agree = "the list has gaps";
+    await press(id);
+    const { item } = await until(id, "failed");
+    const name = item?.split(":")[2] as string;
+    rmSync(work(name), { recursive: true });
+    letGoOf(env.store, name);
+    delete refuses.agree;
+    await press(id);
+    await viewed();
+    expect((await until(id, "done")).item).toBe(item);
+    expect(commands().filter((c) => c === "new")).toHaveLength(2);
   });
 
   it("keeps the pictures that came before it went wrong, and sends no more after something private was sent", async () => {

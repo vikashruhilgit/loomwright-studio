@@ -160,6 +160,19 @@ export function makingOf(store: Store, name: string): { readonly id: number; rea
   return store.prepare<[string], { id: number; status: FrameMakingStatus; message: string | null; look_message: string | null }>("SELECT id, status, message, look_message FROM frame_makes WHERE name = ? ORDER BY id DESC LIMIT 1").get(name) ?? null;
 }
 
+/** Whether Studio is at work on a thing of this name now. `ended`: it was, and no more comes of it, since then (ms).
+ *  A make that was lost isn't said to have ended: what Frame had begun can go on without the kernel that asked for it. */
+export function studioAtWork(store: Store, name: string): { readonly now: boolean; readonly ended: number | null } {
+  const rows = store.prepare<[string], { status: FrameMakingStatus; changed_at: string }>("SELECT status, changed_at FROM frame_makes WHERE name = ? ORDER BY id DESC").all(name);
+  const [last] = rows;
+  return { now: rows.some((r) => r.status === "making" || r.status === "looking"), ended: last !== undefined && ["done", "failed", "stopped"].includes(last.status) ? Date.parse(last.changed_at) : null };
+}
+
+/** The thing was deleted: what its making said isn't said of the next one with its name, and a press that is still open begins anew. */
+export function letGoOf(store: Store, name: string): void {
+  store.prepare("UPDATE frame_makes SET name = NULL WHERE name = ?").run(name);
+}
+
 /** Changes the row, only from the states given. Answers whether it did. */
 function change(store: Store, id: number, from: readonly FrameMakingStatus[], set: Partial<Omit<Row, "id">>, now: Date): boolean {
   const keys = Object.keys(set) as (keyof typeof set)[];

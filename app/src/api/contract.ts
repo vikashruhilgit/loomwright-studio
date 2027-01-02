@@ -19,6 +19,7 @@
 // `PUT` (the memory write), which the kernel already accepts.
 
 import type { PlaceItemKind, PlaceScreen } from "../shell/place";
+import type { MacSetupBridge } from "./mac-setup";
 
 /** An HTTP method the API serves. `DELETE` is only the owner's skill file delete (`DELETE /memory/file`, D52). */
 export type HttpMethod = "GET" | "POST" | "PUT" | "DELETE";
@@ -34,7 +35,7 @@ export type RouteOrigin =
   | "phase-1"
   | "d267"
   | "d326"
-  | "d286" | "d287" | "d292" | "d294" | "d304" | "d313" | "d317" | "d319" | "d320" | "d327" | "d334" | "d338" | "d339" | "d340" | "d341"
+  | "d286" | "d287" | "d292" | "d294" | "d304" | "d313" | "d317" | "d319" | "d320" | "d327" | "d334" | "d338" | "d339" | "d340" | "d341" | "d342"
   | "brain"
   | "notifications"
   | "approvals"
@@ -275,6 +276,7 @@ export const CONTRACT_ROUTES = Object.freeze([
   { method: "POST", path: "/frame/making/:id/make", origin: "d341" },
   { method: "POST", path: "/frame/making/:id/stop", origin: "d341" },
   { method: "POST", path: "/frame/making/:id/look", origin: "d341" },
+  { method: "POST", path: "/frame/library/delete", origin: "d342" },
   { method: "GET", path: "/triggers/:id/fires", origin: "p7-item-05" },
   { method: "GET", path: "/memory", origin: "p7-item-06" },
   { method: "GET", path: "/memory/file", origin: "p7-item-06" },
@@ -1259,9 +1261,21 @@ export interface FrameItem {
   readonly inside: { readonly made: number; readonly waiting: number } | null;
   /** Its folder on disk isn't there any more. */
   readonly gone: boolean;
+  /** How many approved things go if it goes: 1 or 0 for a thing of its own. */
+  readonly approved: number;
+  /** The room its whole folder takes (D342). Null: not counted yet, or the folder is missing. */
+  readonly size: FrameSize | null;
+}
+
+export interface FrameSize {
+  readonly bytes: number;
+  /** There is more than this: not everything could be counted. With 0 bytes, nothing could. */
+  readonly more: boolean;
 }
 
 export interface FrameLibraryResponse {
+  /** Why nothing can be moved to the Trash on this computer. Null: it can. */
+  readonly no_trash: string | null;
   readonly folders: readonly FrameFolder[];
   readonly items: readonly FrameItem[];
   /** Whether Frame could be asked what it made. `old`: it is from before it could answer. `failed`: `reason` says what went wrong. */
@@ -1272,10 +1286,32 @@ export interface FrameNameBody {
   readonly name: string;
 }
 
-/** Puts one thing in a folder, or in none. */
+/** Puts things in a folder, or in none. */
 export interface FramePlaceBody {
-  readonly item: string;
+  readonly items: readonly string[];
   readonly folder: number | null;
+}
+
+/** One thing that wasn't moved or deleted, and why. */
+export interface FrameFailed {
+  readonly item: string;
+  readonly error: string;
+  readonly message: string;
+}
+
+export interface FramePlaceResponse {
+  readonly moved: readonly string[];
+  readonly failed: readonly FrameFailed[];
+}
+
+/** `POST /frame/library/delete` (D342): each thing with what the owner was shown of it. What is no longer so isn't deleted. */
+export interface FrameDeleteBody {
+  readonly items: readonly { readonly item: string; readonly made: number | null; readonly approved: number; readonly gone: boolean }[];
+}
+
+export interface FrameDeleteResponse {
+  readonly deleted: readonly string[];
+  readonly failed: readonly FrameFailed[];
 }
 
 export interface FrameProjectBody {
@@ -1294,6 +1330,7 @@ export interface FrameInsideResponse extends FrameProject {
   readonly gone: boolean;
   readonly items: readonly FrameItem[];
   readonly made: FrameLibraryResponse["made"];
+  readonly no_trash: string | null;
 }
 
 export interface FrameThingQuery {
@@ -3476,7 +3513,8 @@ export interface ContractRouteMap {
   "POST /frame/library/folders": Route<NoQuery, FrameNameBody, FrameFolder>;
   "PUT /frame/library/folders/:id": Route<NoQuery, FrameNameBody, FrameFolder>;
   "DELETE /frame/library/folders/:id": Route<NoQuery, undefined, FrameFolder>;
-  "PUT /frame/library/place": Route<NoQuery, FramePlaceBody, FramePlaceBody>;
+  "PUT /frame/library/place": Route<NoQuery, FramePlaceBody, FramePlaceResponse>;
+  "POST /frame/library/delete": Route<NoQuery, FrameDeleteBody, FrameDeleteResponse>;
   "POST /frame/projects": Route<NoQuery, FrameProjectBody, FrameProject>;
   "PUT /frame/projects/:id": Route<NoQuery, FrameNameBody, FrameProject>;
   "GET /frame/projects/:id": Route<NoQuery, undefined, FrameInsideResponse>;
@@ -6592,7 +6630,9 @@ export interface StudioBridge {
   keptTabs?: KeptTabsBridge;
   /** The first start on a Windows PC (D238). Only there. */
   setup?: SetupBridge;
-  /** The kernel's update. Windows only: on the Mac `studio service install` does it. */
+  /** The first start on a Mac with a Studio from a DMG (D344). Only there. */
+  macSetup?: MacSetupBridge;
+  /** The kernel's update: on Windows, and on a Mac with a Studio from a DMG. */
   kernelUpdate?: KernelUpdateBridge;
 }
 
@@ -6879,16 +6919,19 @@ export const KEY_PAGE = "https://platform.claude.com/settings/keys";
  * lacks the Claude tool, which the one in use has. `copy`: Linux didn't take it. `no_start`: it was changed, didn't start, and the old one was put back. `interrupted`: the PC or Studio
  * ended in the middle, and the old one was put back.
  */
-export type KernelUpdateStop = "damaged" | "no_claude" | "copy" | "no_start" | "interrupted";
+/** `no_kernel`, on a Mac: it didn't start, and the one from before doesn't run either. */
+export type KernelUpdateStop = "damaged" | "no_claude" | "copy" | "no_start" | "interrupted" | "no_kernel";
 
-/** On Windows: whether the kernel in Studio's Linux is the one that came with this Studio, and the way there (D238). */
+/** Whether the kernel is the one that came with this Studio, and the way there: on Windows (D238), and on a Mac with a Studio from a DMG (D344). */
 export type KernelUpdate =
   | { readonly state: "none" }
   /** Another one came with this Studio. `fits`: the one in use can work with this Studio. */
   | { readonly state: "offered"; readonly fits: boolean; readonly failed?: KernelUpdateStop }
+  /** D344: the kernel was installed from the code. It stays unless the owner wants the change. `kept`: they said that it stays. */
+  | { readonly state: "own"; readonly kept: boolean; readonly failed?: KernelUpdateStop }
   | { readonly state: "copying"; readonly percent: number }
-  /** No new session starts, and the running ones finish. `null`: how many isn't known. */
-  | { readonly state: "waiting"; readonly running: number | null }
+  /** The running sessions finish, and no new one starts unless `holds` is false (on a Mac). `null`: how many isn't known. */
+  | { readonly state: "waiting"; readonly running: number | null; readonly holds?: false }
   | { readonly state: "changing" }
   /** They don't fit, and this Studio brought no other. */
   | { readonly state: "misfit" }
@@ -6901,6 +6944,8 @@ export interface KernelUpdateBridge {
   start(): Promise<KernelUpdate>;
   /** Don't wait any more. Too late once the kernel is being changed. */
   stop(): Promise<KernelUpdate>;
+  /** D344: the kernel from the code stays. Only on a Mac. */
+  keep?(): Promise<KernelUpdate>;
 }
 
 export interface SetupBridge {

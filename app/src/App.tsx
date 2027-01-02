@@ -11,6 +11,7 @@ import { commandRegistry } from "./commands/registry";
 import type { CommandRegistry } from "./commands/registry";
 import type { ScreenDefinition, ScreenModule } from "./screens/types";
 import { Corner } from "./screens/browser/Corner";
+import { MacSetup } from "./screens/mac-setup/MacSetup";
 import { WindowsSetup } from "./screens/windows-setup/WindowsSetup";
 import { KernelBand, NotInstalledState } from "./shell/KernelStates";
 import { KernelUpdateBand } from "./shell/KernelUpdate";
@@ -122,9 +123,11 @@ export function App({ api, registry = commandRegistry }: AppProps) {
   const bridge = useMemo(() => api ?? getBridge(), [api]);
   return (
     <WindowsSetup api={bridge}>
-      <ScreenBoundary at="">
-        <Studio bridge={bridge} registry={registry} />
-      </ScreenBoundary>
+      <MacSetup api={bridge}>
+        <ScreenBoundary at="">
+          <Studio bridge={bridge} registry={registry} />
+        </ScreenBoundary>
+      </MacSetup>
     </WindowsSetup>
   );
 }

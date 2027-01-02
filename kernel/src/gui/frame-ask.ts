@@ -20,7 +20,7 @@ export const FIRST_LISTING_VERSION = "0.5.0";
 export const FIRST_COPYING_VERSION = "0.7.0";
 /** The form of its answers this file knows. */
 export const ANSWER_FORMAT = 1;
-const TIMEOUT_MS = 15_000;
+export const TIMEOUT_MS = 15_000;
 const MAX_ANSWER_BYTES = 4 * 1024 * 1024;
 
 /** Whether Frame could be asked what it made. `old`: an installed Frame from before it could answer. `failed`: it was asked, and `reason` says what went wrong. */
@@ -38,6 +38,8 @@ export interface FrameAskDeps {
   readonly installedPluginsPath?: string;
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly runner?: FrameRunner;
+  /** The computer's Trash, or null where Studio can't use one. A test gives its own. */
+  readonly trash?: string | null;
 }
 
 export const isObject = (v: unknown): v is Readonly<Record<string, unknown>> => typeof v === "object" && v !== null && !Array.isArray(v);
